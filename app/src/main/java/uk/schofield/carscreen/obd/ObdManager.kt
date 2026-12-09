@@ -1,0 +1,415 @@
+package uk.schofield.carscreen.obd
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+import java.util.UUID
+
+enum class PlugStatus { NO_PLUG_CHOSEN, BLUETOOTH_OFF, SEARCHING, STARTING, CONNECTED }
+
+data class FoundDevice(val name: String, val address: String, val rssi: Int)
+
+data class LiveData(
+    val rpm: Double? = null,
+    val speedKmh: Double? = null,
+    val fuelPct: Double? = null,
+)
+
+data class ScanLine(val pid: Int, val name: String, val value: String, val raw: String)
+
+data class CarScan(
+    val running: Boolean = false,
+    val progress: String = "",
+    val supported: List<Int> = emptyList(),
+    val lines: List<ScanLine> = emptyList(),
+    val adapterVoltage: String? = null,
+    val protocol: String? = null,
+)
+
+/**
+ * Talks to a Bluetooth Low Energy ELM327-type OBD plug (Vgate iCar Pro BLE and similar):
+ * finds it, connects, sets it up, then reads revs, speed and fuel level in a loop.
+ */
+@SuppressLint("MissingPermission")
+class ObdManager(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = Handler(Looper.getMainLooper())
+    private val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+    private val adapter: BluetoothAdapter? get() = btManager.adapter
+
+    private val _status = MutableStateFlow(PlugStatus.NO_PLUG_CHOSEN)
+    val status: StateFlow<PlugStatus> = _status
+    private val _live = MutableStateFlow(LiveData())
+    val live: StateFlow<LiveData> = _live
+    private val _found = MutableStateFlow<List<FoundDevice>>(emptyList())
+    val found: StateFlow<List<FoundDevice>> = _found
+    private val _scanningForPlugs = MutableStateFlow(false)
+    val scanningForPlugs: StateFlow<Boolean> = _scanningForPlugs
+    private val _carScan = MutableStateFlow(CarScan())
+    val carScan: StateFlow<CarScan> = _carScan
+
+    private var targetAddress: String? = null
+    private var gatt: BluetoothGatt? = null
+    private var writeChar: BluetoothGattCharacteristic? = null
+    private var sessionJob: Job? = null
+    private val commandLock = Mutex()
+    private val rx = StringBuilder()
+    private var waiter: CompletableDeferred<String>? = null
+    private var supportedPids: Set<Int> = emptySet()
+    @Volatile private var pausePolling = false
+
+    // ---------------- Finding plugs ----------------
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val d = result.device
+            val name = d.name ?: result.scanRecord?.deviceName ?: return
+            val list = _found.value.filterNot { it.address == d.address } +
+                FoundDevice(name, d.address, result.rssi)
+            _found.value = list.sortedByDescending { it.rssi }
+        }
+    }
+
+    fun findPlugs() {
+        val a = adapter ?: return
+        if (!a.isEnabled) { _status.value = PlugStatus.BLUETOOTH_OFF; return }
+        val scanner = a.bluetoothLeScanner ?: return
+        _found.value = emptyList()
+        _scanningForPlugs.value = true
+        try {
+            scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
+        } catch (e: Exception) {
+            _scanningForPlugs.value = false
+            return
+        }
+        main.postDelayed({ stopFindingPlugs() }, 15_000)
+    }
+
+    fun stopFindingPlugs() {
+        if (!_scanningForPlugs.value) return
+        try { adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
+        _scanningForPlugs.value = false
+    }
+
+    // ---------------- Connecting ----------------
+
+    /** Connect to the chosen plug and keep trying whenever the link drops. */
+    fun start(address: String?) {
+        targetAddress = address
+        if (address == null) { _status.value = PlugStatus.NO_PLUG_CHOSEN; return }
+        connect()
+    }
+
+    fun stop() {
+        targetAddress = null
+        main.removeCallbacksAndMessages(null)
+        closeGatt()
+        _status.value = PlugStatus.NO_PLUG_CHOSEN
+    }
+
+    private fun connect() {
+        val address = targetAddress ?: return
+        val a = adapter
+        if (a == null || !a.isEnabled) {
+            _status.value = PlugStatus.BLUETOOTH_OFF
+            retryLater()
+            return
+        }
+        closeGatt()
+        _status.value = PlugStatus.SEARCHING
+        val device: BluetoothDevice = try { a.getRemoteDevice(address) } catch (e: Exception) { return }
+        gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        // If nothing happens within 12 seconds (car off, plug asleep) try again.
+        main.postDelayed(connectTimeout, 12_000)
+    }
+
+    private val connectTimeout = Runnable {
+        if (_status.value == PlugStatus.SEARCHING) {
+            closeGatt()
+            retryLater()
+        }
+    }
+
+    private fun retryLater() {
+        main.removeCallbacks(retryRunnable)
+        if (targetAddress != null) main.postDelayed(retryRunnable, 5_000)
+    }
+
+    private val retryRunnable = Runnable { connect() }
+
+    private fun closeGatt() {
+        sessionJob?.cancel()
+        sessionJob = null
+        main.removeCallbacks(connectTimeout)
+        try { gatt?.disconnect() } catch (_: Exception) {}
+        try { gatt?.close() } catch (_: Exception) {}
+        gatt = null
+        writeChar = null
+        _live.value = LiveData()
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                main.removeCallbacks(connectTimeout)
+                _status.value = PlugStatus.STARTING
+                g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                main.post {
+                    if (gatt === g || gatt == null) {
+                        closeGatt()
+                        if (targetAddress != null) _status.value = PlugStatus.SEARCHING
+                        retryLater()
+                    }
+                }
+            }
+        }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            val pair = pickCharacteristics(g)
+            if (pair == null) { g.disconnect(); return }
+            val (notifyChar, wChar) = pair
+            writeChar = wChar
+            g.setCharacteristicNotification(notifyChar, true)
+            val cccd = notifyChar.getDescriptor(CCCD)
+            if (cccd == null) { startSession(); return }
+            val useIndicate = notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0
+            @Suppress("DEPRECATION")
+            cccd.value = if (useIndicate) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            @Suppress("DEPRECATION")
+            g.writeDescriptor(cccd)
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            startSession()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            characteristic.value?.let { received(it) }
+        }
+
+        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            received(value)
+        }
+    }
+
+    /** Find a notify characteristic and a write characteristic in the same (non-standard) service. */
+    private fun pickCharacteristics(g: BluetoothGatt): Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>? {
+        val standard = setOf(0x1800, 0x1801, 0x180A, 0x180F)
+        val services = g.services.sortedBy { s ->
+            val short = shortUuid(s.uuid)
+            when (short) { 0xFFF0 -> 0; 0xFFE0 -> 1; 0x18F0 -> 2; else -> 3 }
+        }
+        for (s in services) {
+            if (shortUuid(s.uuid) in standard) continue
+            val n = s.characteristics.firstOrNull {
+                it.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+            } ?: continue
+            val w = s.characteristics.firstOrNull {
+                it.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+            } ?: continue
+            return n to w
+        }
+        return null
+    }
+
+    private fun shortUuid(u: UUID): Int = ((u.mostSignificantBits ushr 32) and 0xFFFF).toInt()
+
+    // ---------------- Talking to the plug ----------------
+
+    private fun received(bytes: ByteArray) {
+        val text = String(bytes, Charsets.US_ASCII)
+        synchronized(rx) {
+            rx.append(text)
+            if (rx.contains('>')) {
+                val reply = rx.substring(0, rx.indexOf('>'))
+                rx.setLength(0)
+                waiter?.complete(reply)
+            }
+        }
+    }
+
+    /** Send one command and wait for the plug's ">" prompt. Returns null on timeout. */
+    private suspend fun send(cmd: String, timeoutMs: Long = 2500): String? = commandLock.withLock {
+        val g = gatt ?: return null
+        val c = writeChar ?: return null
+        val w = CompletableDeferred<String>()
+        synchronized(rx) { rx.setLength(0); waiter = w }
+        c.writeType = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        @Suppress("DEPRECATION")
+        c.value = (cmd + "\r").toByteArray(Charsets.US_ASCII)
+        @Suppress("DEPRECATION")
+        val ok = g.writeCharacteristic(c)
+        if (!ok) { delay(100); return null }
+        val reply = withTimeoutOrNull(timeoutMs) { w.await() }
+        synchronized(rx) { waiter = null }
+        reply
+    }
+
+    private fun startSession() {
+        if (sessionJob?.isActive == true) return
+        sessionJob = scope.launch {
+            delay(300)
+            if (send("ATZ", 4000) == null) send("ATZ", 4000)
+            for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) send(cmd)
+            // First request makes the plug search for the car's protocol, which can take a while.
+            var first = send("0100", 12_000)
+            if (first == null || !clean(first).contains("4100")) first = send("0100", 12_000)
+            supportedPids = readSupportedPids(first)
+            if (supportedPids.isEmpty()) {
+                // Ignition off or engine not running: drop the link and try again shortly.
+                main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
+                return@launch
+            }
+            _status.value = PlugStatus.CONNECTED
+            pollLoop()
+        }
+    }
+
+    private suspend fun readSupportedPids(first: String?): Set<Int> {
+        val result = mutableSetOf<Int>()
+        var reply = first
+        var base = 0x00
+        while (base <= 0xC0) {
+            val bytes = if (reply == null) null else bytesFor(reply, base)
+            if (bytes == null || bytes.size < 4) break
+            for (i in 0 until 32) {
+                val byte = bytes[i / 8]
+                if (byte and (0x80 shr (i % 8)) != 0) result.add(base + i + 1)
+            }
+            val next = base + 0x20
+            if (next !in result || next > 0xC0) break
+            base = next
+            reply = send("01%02X".format(Locale.UK, base), 3000)
+        }
+        return result
+    }
+
+    private suspend fun pollLoop() {
+        var n = 0
+        var failures = 0
+        while (scope.isActive && gatt != null) {
+            if (pausePolling) { delay(200); continue }
+            val rpm = readPid(Pids.RPM)
+            val speed = readPid(Pids.SPEED)
+            var fuel = _live.value.fuelPct
+            if (Pids.FUEL_LEVEL in supportedPids && n % 10 == 0) fuel = readPid(Pids.FUEL_LEVEL)
+            if (rpm == null && speed == null) {
+                failures++
+                if (failures >= 8) {
+                    // Car switched off: go back to waiting for it.
+                    main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
+                    return
+                }
+            } else failures = 0
+            _live.value = LiveData(rpm = rpm ?: _live.value.rpm, speedKmh = speed ?: _live.value.speedKmh, fuelPct = fuel)
+            n++
+        }
+    }
+
+    private suspend fun readPid(pid: Int): Double? {
+        val reply = send("01%02X".format(Locale.UK, pid)) ?: return null
+        val bytes = bytesFor(reply, pid) ?: return null
+        return Pids.table[pid]?.decode?.invoke(bytes.take(Pids.byteCount(pid)).toIntArray())
+    }
+
+    private fun clean(s: String) = s.uppercase(Locale.UK).replace("SEARCHING...", "")
+        .replace(" ", "").replace("\n", "\r")
+
+    /** The data bytes after "41xx" in a reply, from the first line that has them. */
+    private fun bytesFor(reply: String, pid: Int): IntArray? {
+        val marker = "41%02X".format(Locale.UK, pid)
+        for (line in clean(reply).split('\r')) {
+            val i = line.indexOf(marker)
+            if (i < 0) continue
+            val hex = line.substring(i + marker.length).filter { it.isDigit() || it in 'A'..'F' }
+            if (hex.length < 2) continue
+            return IntArray(hex.length / 2) { k -> hex.substring(k * 2, k * 2 + 2).toInt(16) }
+        }
+        return null
+    }
+
+    // ---------------- Car scan ----------------
+
+    /** Read every reading the car says it supports, for the "what does my car report" list. */
+    fun runCarScan() {
+        if (_status.value != PlugStatus.CONNECTED || _carScan.value.running) return
+        scope.launch {
+            pausePolling = true
+            try {
+                _carScan.value = CarScan(running = true, progress = "Checking the plug")
+                val volts = send("ATRV")?.let { clean(it).trim('\r') }
+                val proto = send("ATDP")?.let { it.trim().replace("\r", " ") }
+                val pids = supportedPids.filter { it % 0x20 != 0 }.sorted()
+                val lines = mutableListOf<ScanLine>()
+                pids.forEachIndexed { i, pid ->
+                    _carScan.value = _carScan.value.copy(progress = "Reading ${i + 1} of ${pids.size}", supported = pids)
+                    val reply = send("01%02X".format(Locale.UK, pid), 3000)
+                    val bytes = reply?.let { bytesFor(it, pid) }
+                    val raw = bytes?.joinToString(" ") { "%02X".format(Locale.UK, it) } ?: "no answer"
+                    val info = Pids.table[pid]
+                    val value = if (info != null && bytes != null) {
+                        info.decode(bytes.take(Pids.byteCount(pid)).toIntArray())
+                            ?.let { "%.1f %s".format(Locale.UK, it, info.unit).trim() } ?: raw
+                    } else raw
+                    lines.add(ScanLine(pid, Pids.describe(pid), value, raw))
+                    _carScan.value = _carScan.value.copy(lines = lines.toList())
+                }
+                _carScan.value = CarScan(
+                    running = false, progress = "Finished", supported = pids, lines = lines.toList(),
+                    adapterVoltage = volts, protocol = proto,
+                )
+            } finally {
+                pausePolling = false
+            }
+        }
+    }
+
+    fun carScanReport(): String {
+        val s = _carScan.value
+        val sb = StringBuilder()
+        sb.append("Car Screen - car scan\n")
+        sb.append("Plug battery reading: ${s.adapterVoltage ?: "-"}\n")
+        sb.append("Protocol: ${s.protocol ?: "-"}\n")
+        sb.append("Readings supported: ${s.supported.size}\n")
+        sb.append("Fuel level reported: ${if (Pids.FUEL_LEVEL in s.supported) "yes" else "no"}\n\n")
+        for (l in s.lines) sb.append("01%02X  %-36s %-16s [%s]\n".format(Locale.UK, l.pid, l.name, l.value, l.raw))
+        return sb.toString()
+    }
+
+    fun fuelSupported(): Boolean = Pids.FUEL_LEVEL in supportedPids
+
+    companion object {
+        private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    }
+}

@@ -1,0 +1,397 @@
+package uk.schofield.carscreen.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import uk.schofield.carscreen.ColourMode
+import uk.schofield.carscreen.GaugeStyle
+import uk.schofield.carscreen.Layout
+import uk.schofield.carscreen.Prefs
+import uk.schofield.carscreen.SpeedUnit
+import uk.schofield.carscreen.obd.CarScan
+import uk.schofield.carscreen.obd.FoundDevice
+import uk.schofield.carscreen.obd.PlugStatus
+
+/** What the driving screen needs to show. */
+data class DashState(
+    val time: String,
+    val status: PlugStatus,
+    val rpm: Double?,
+    val speedKmh: Double?,
+    val speedFromGps: Boolean,
+    val fuelPct: Double?,
+)
+
+// ---------------- Building blocks ----------------
+
+@Composable
+fun Segmented(options: List<Pair<String, Boolean>>, onPick: (Int) -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .background(p.panel, RoundedCornerShape(10.dp))
+            .border(1.dp, p.border, RoundedCornerShape(10.dp))
+            .padding(3.dp),
+    ) {
+        options.forEachIndexed { i, (label, on) ->
+            Box(
+                Modifier
+                    .heightIn(min = 44.dp)
+                    .background(if (on) p.accentBg else Color.Transparent, RoundedCornerShape(8.dp))
+                    .clickable { onPick(i) }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, color = if (on) p.accentText else p.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+fun ActionButton(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        Modifier
+            .heightIn(min = 52.dp)
+            .background(if (primary) p.accentBg else p.panel2, RoundedCornerShape(12.dp))
+            .border(1.dp, p.border, RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = when { !enabled -> p.muted.copy(alpha = 0.5f); primary -> p.accentText; else -> p.text },
+            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun StatusLight(status: PlugStatus) {
+    val p = LocalPalette.current
+    val (colour, text) = when (status) {
+        PlugStatus.CONNECTED -> p.ok to "Car connected"
+        PlugStatus.STARTING -> p.text to "Connecting…"
+        PlugStatus.SEARCHING -> p.muted to "Looking for plug"
+        PlugStatus.BLUETOOTH_OFF -> p.warn to "Bluetooth off"
+        PlugStatus.NO_PLUG_CHOSEN -> p.warn to "No plug chosen"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(12.dp).background(colour, CircleShape).border(1.dp, p.text.copy(alpha = 0.4f), CircleShape))
+        Text(text, color = p.muted, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        modifier
+            .background(p.panel, RoundedCornerShape(16.dp))
+            .border(1.dp, p.border, RoundedCornerShape(16.dp)),
+    ) { content() }
+}
+
+// ---------------- Driving screen ----------------
+
+@Composable
+fun DrivingScreen(prefs: Prefs, dash: DashState, onSettings: () -> Unit) {
+    val p = LocalPalette.current
+    val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
+    val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
+
+    Column(Modifier.fillMaxSize().background(p.bg)) {
+        // Header
+        Row(
+            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(dash.time, color = p.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            StatusLight(dash.status)
+            Spacer(Modifier.weight(1f))
+            Segmented(
+                listOf("Classic" to (prefs.gaugeStyle == GaugeStyle.CLASSIC), "Digital" to (prefs.gaugeStyle == GaugeStyle.DIGITAL))
+            ) { prefs.setGaugeStyle(if (it == 0) GaugeStyle.CLASSIC else GaugeStyle.DIGITAL) }
+            Segmented(
+                listOf("mph" to (prefs.unit == SpeedUnit.MPH), "km/h" to (prefs.unit == SpeedUnit.KMH))
+            ) { prefs.setUnit(if (it == 0) SpeedUnit.MPH else SpeedUnit.KMH) }
+            Segmented(
+                listOf(
+                    "Map" to (prefs.layout == Layout.MAP_ONLY),
+                    "Map + gauges" to (prefs.layout == Layout.MAP_GAUGES),
+                    "Gauges" to (prefs.layout == Layout.GAUGES_ONLY),
+                )
+            ) { prefs.setLayout(Layout.entries[it]) }
+            ActionButton("Settings", onClick = onSettings)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+
+        Box(Modifier.fillMaxSize().padding(16.dp)) {
+            when (prefs.layout) {
+                Layout.MAP_ONLY -> Box(Modifier.fillMaxSize()) {
+                    MapPlaceholder(Modifier.fillMaxSize())
+                    SpeedPill(speedShown, unitLabel, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                }
+                Layout.MAP_GAUGES -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    MapPlaceholder(Modifier.weight(1.25f).fillMaxHeight())
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
+                            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RevDial(dash.rpm, Modifier.weight(1f))
+                                SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
+                            }
+                            FuelBar(dash.fuelPct, Modifier.fillMaxWidth())
+                        } else {
+                            DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                Layout.GAUGES_ONLY -> {
+                    if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RevDial(dash.rpm, Modifier.weight(1f))
+                            FuelBar(dash.fuelPct, Modifier.width(220.dp))
+                            SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
+                        }
+                    } else {
+                        DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize())
+                    }
+                }
+            }
+            if (dash.speedFromGps && dash.speedKmh != null) {
+                Text(
+                    "Speed from GPS",
+                    color = p.muted, fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RevDial(rpm: Double?, modifier: Modifier) {
+    ClassicDial(
+        value = rpm?.div(1000.0), max = 6.0, labelEvery = 1.0, minorEvery = 0.5, labelScale = 1.0,
+        redFrom = 5.0, title = "x1000 rpm", reading = rpm?.let { "%,d".format(it.toInt()) } ?: "–",
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun SpeedDial(speed: Int?, unit: SpeedUnit, unitLabel: String, modifier: Modifier) {
+    val max = if (unit == SpeedUnit.MPH) 140.0 else 220.0
+    val label = if (unit == SpeedUnit.MPH) 20.0 else 20.0
+    val minor = if (unit == SpeedUnit.MPH) 10.0 else 10.0
+    ClassicDial(
+        value = speed?.toDouble(), max = max, labelEvery = label, minorEvery = minor, labelScale = 1.0,
+        redFrom = null, title = unitLabel, reading = speed?.toString() ?: "–",
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun MapPlaceholder(modifier: Modifier) {
+    val p = LocalPalette.current
+    Panel(modifier) {
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Map", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("The map and navigation arrive in stage 2", color = p.muted, fontSize = 16.sp, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+// ---------------- Settings ----------------
+
+@Composable
+fun SettingsScreen(
+    prefs: Prefs,
+    status: PlugStatus,
+    fuelSupported: Boolean,
+    version: String,
+    onBack: () -> Unit,
+    onFindPlug: () -> Unit,
+    onCarScan: () -> Unit,
+    onHomeSettings: () -> Unit,
+    onBluetoothSettings: () -> Unit,
+) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().background(p.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Settings", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            ActionButton("Back to driving", primary = true, onClick = onBack)
+        }
+        SettingRow("Colours", "Day is orange to match the dash. Night switches automatically in a later stage.") {
+            Segmented(
+                listOf("Day" to (prefs.colourMode == ColourMode.DAY), "Night" to (prefs.colourMode == ColourMode.NIGHT))
+            ) { prefs.setColourMode(if (it == 0) ColourMode.DAY else ColourMode.NIGHT) }
+        }
+        SettingRow(
+            "OBD plug",
+            (prefs.plugName?.let { "$it · " } ?: "No plug chosen · ") + when (status) {
+                PlugStatus.CONNECTED -> "connected" + if (fuelSupported) " · fuel level available" else " · no fuel reading from this car"
+                PlugStatus.STARTING -> "connecting"
+                PlugStatus.SEARCHING -> "looking for it (engine needs to be running)"
+                PlugStatus.BLUETOOTH_OFF -> "Bluetooth is off"
+                PlugStatus.NO_PLUG_CHOSEN -> "choose your plug"
+            },
+        ) {
+            ActionButton("Find plug", onClick = onFindPlug)
+        }
+        SettingRow("Car scan", "Lists every reading your car reports. Run it parked with the engine running.") {
+            ActionButton("Open car scan", enabled = status == PlugStatus.CONNECTED, onClick = onCarScan)
+        }
+        SettingRow("Tablet home screen", "Car Screen is set up to be the home screen. Change it here if you need the normal one.") {
+            ActionButton("Home screen settings", onClick = onHomeSettings)
+        }
+        SettingRow("Bluetooth", "Turn Bluetooth on if the plug status says it's off.") {
+            ActionButton("Bluetooth settings", onClick = onBluetoothSettings)
+        }
+        Spacer(Modifier.weight(1f))
+        Text("Car Screen version $version", color = p.muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, detail: String, control: @Composable () -> Unit) {
+    val p = LocalPalette.current
+    Panel(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(detail, color = p.muted, fontSize = 15.sp)
+            }
+            control()
+        }
+    }
+}
+
+// ---------------- Choosing the plug ----------------
+
+@Composable
+fun PlugPickerScreen(
+    found: List<FoundDevice>,
+    scanning: Boolean,
+    currentAddress: String?,
+    onRescan: () -> Unit,
+    onPick: (FoundDevice) -> Unit,
+    onBack: () -> Unit,
+) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().background(p.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Find your OBD plug", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (scanning) "Searching… make sure the plug is in the car and the ignition is on."
+                    else "Tap your plug. The Vgate iCar Pro usually shows as IOS-Vlink or Vgate.",
+                    color = p.muted, fontSize = 15.sp,
+                )
+            }
+            ActionButton(if (scanning) "Searching…" else "Search again", enabled = !scanning, onClick = onRescan)
+            ActionButton("Back", primary = true, onClick = onBack)
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(found, key = { it.address }) { d ->
+                Panel(Modifier.fillMaxWidth().clickable { onPick(d) }) {
+                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(d.name, color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("Signal ${d.rssi} dBm", color = p.muted, fontSize = 14.sp)
+                        }
+                        if (d.address == currentAddress) Text("Current plug", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Car scan ----------------
+
+@Composable
+fun CarScanScreen(scan: CarScan, connected: Boolean, onRun: () -> Unit, onShare: () -> Unit, onBack: () -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxSize().background(p.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Car scan", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    when {
+                        scan.running -> scan.progress
+                        scan.lines.isNotEmpty() -> "${scan.lines.size} readings · fuel level ${if (scan.supported.contains(0x2F)) "available" else "not reported"}"
+                        connected -> "Park with the engine running, then tap Run scan."
+                        else -> "Waiting for the plug to connect."
+                    },
+                    color = p.muted, fontSize = 15.sp,
+                )
+            }
+            ActionButton("Run scan", enabled = connected && !scan.running, onClick = onRun)
+            ActionButton("Save & share", enabled = scan.lines.isNotEmpty() && !scan.running, onClick = onShare)
+            ActionButton("Back", primary = true, onClick = onBack)
+        }
+        if (scan.adapterVoltage != null || scan.protocol != null) {
+            Text("Battery at plug: ${scan.adapterVoltage ?: "–"}   ·   Protocol: ${scan.protocol ?: "–"}", color = p.text, fontSize = 15.sp)
+        }
+        Panel(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                items(scan.lines, key = { it.pid }) { l ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("01%02X".format(l.pid), color = p.muted, fontSize = 14.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(64.dp))
+                        Text(l.name, color = p.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text(l.value, color = p.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PermissionScreen(onGrant: () -> Unit) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.fillMaxSize().background(p.bg).padding(40.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Car Screen needs two permissions", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Nearby devices, to talk to the OBD plug.\nLocation, for GPS speed now and the map later.",
+            color = p.muted, fontSize = 18.sp, textAlign = TextAlign.Center,
+        )
+        ActionButton("Allow", primary = true, onClick = onGrant)
+    }
+}

@@ -141,17 +141,17 @@ fun DrivingScreen(prefs: Prefs, dash: DashState, onSettings: () -> Unit) {
             Spacer(Modifier.weight(1f))
             Segmented(
                 listOf("Classic" to (prefs.gaugeStyle == GaugeStyle.CLASSIC), "Digital" to (prefs.gaugeStyle == GaugeStyle.DIGITAL))
-            ) { prefs.setGaugeStyle(if (it == 0) GaugeStyle.CLASSIC else GaugeStyle.DIGITAL) }
+            ) { prefs.changeGaugeStyle(if (it == 0) GaugeStyle.CLASSIC else GaugeStyle.DIGITAL) }
             Segmented(
                 listOf("mph" to (prefs.unit == SpeedUnit.MPH), "km/h" to (prefs.unit == SpeedUnit.KMH))
-            ) { prefs.setUnit(if (it == 0) SpeedUnit.MPH else SpeedUnit.KMH) }
+            ) { prefs.changeUnit(if (it == 0) SpeedUnit.MPH else SpeedUnit.KMH) }
             Segmented(
                 listOf(
                     "Map" to (prefs.layout == Layout.MAP_ONLY),
                     "Map + gauges" to (prefs.layout == Layout.MAP_GAUGES),
                     "Gauges" to (prefs.layout == Layout.GAUGES_ONLY),
                 )
-            ) { prefs.setLayout(Layout.entries[it]) }
+            ) { prefs.changeLayout(Layout.entries[it]) }
             ActionButton("Settings", onClick = onSettings)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
@@ -255,7 +255,7 @@ fun SettingsScreen(
         SettingRow("Colours", "Day is orange to match the dash. Night switches automatically in a later stage.") {
             Segmented(
                 listOf("Day" to (prefs.colourMode == ColourMode.DAY), "Night" to (prefs.colourMode == ColourMode.NIGHT))
-            ) { prefs.setColourMode(if (it == 0) ColourMode.DAY else ColourMode.NIGHT) }
+            ) { prefs.changeColourMode(if (it == 0) ColourMode.DAY else ColourMode.NIGHT) }
         }
         SettingRow(
             "OBD plug",

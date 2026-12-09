@@ -27,10 +27,10 @@ class Prefs(context: Context) {
     var plugName by mutableStateOf(sp.getString("plugName", null))
         private set
 
-    fun setLayout(v: Layout) { layout = v; sp.edit().putString("layout", v.name).apply() }
-    fun setGaugeStyle(v: GaugeStyle) { gaugeStyle = v; sp.edit().putString("gaugeStyle", v.name).apply() }
-    fun setUnit(v: SpeedUnit) { unit = v; sp.edit().putString("unit", v.name).apply() }
-    fun setColourMode(v: ColourMode) { colourMode = v; sp.edit().putString("colourMode", v.name).apply() }
+    fun changeLayout(v: Layout) { layout = v; sp.edit().putString("layout", v.name).apply() }
+    fun changeGaugeStyle(v: GaugeStyle) { gaugeStyle = v; sp.edit().putString("gaugeStyle", v.name).apply() }
+    fun changeUnit(v: SpeedUnit) { unit = v; sp.edit().putString("unit", v.name).apply() }
+    fun changeColourMode(v: ColourMode) { colourMode = v; sp.edit().putString("colourMode", v.name).apply() }
     fun setPlug(address: String?, name: String?) {
         plugAddress = address
         plugName = name

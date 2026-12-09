@@ -26,7 +26,29 @@ jobs:
       - name: Build the app
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-        run: gradle :app:assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease 2>&1 | tee build.log
+
+      - name: Report build problems
+        if: failure()
+        run: |
+          grep -E '^e: |error:|What went wrong' -A3 build.log | head -c 60000 > problems.txt || true
+          grep -E '^e: ' build.log | head -40 | while IFS= read -r line; do echo "::error::${line}"; done
+          awk '/What went wrong/{f=1} f{print} /Try:/{exit}' build.log | tr '\n' ' ' | head -c 3000 | sed 's/^/::error::/'
+          echo
+
+      - name: Share the build log
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-log-${{ github.run_number }}
+          name: Build log ${{ github.run_number }}
+          prerelease: true
+          make_latest: "false"
+          files: |
+            build.log
+            problems.txt
 
       - name: Name the app file
         run: cp app/build/outputs/apk/release/app-release.apk CarScreen.apk

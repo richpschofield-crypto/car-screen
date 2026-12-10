@@ -38,6 +38,9 @@ import uk.schofield.carscreen.R
 object Drive {
     /** True while Car Screen itself is on screen; the floating panel only shows when it isn't. */
     val appVisible = MutableStateFlow(true)
+    private var screensShowing = 0
+    fun screenStarted() { screensShowing++; appVisible.value = true }
+    fun screenStopped() { screensShowing = maxOf(0, screensShowing - 1); appVisible.value = screensShowing > 0 }
     private val _speedKmh = MutableStateFlow<Double?>(null)
     val speedKmh: StateFlow<Double?> = _speedKmh
     internal fun setSpeed(v: Double?) { _speedKmh.value = v }

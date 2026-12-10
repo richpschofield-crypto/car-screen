@@ -52,7 +52,10 @@ import java.util.Locale
 
 private enum class Page { DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN }
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
+
+    /** True for the narrow copy of Car Screen shown beside Google Maps in split screen. */
+    protected open val isSplitHost = false
 
     private lateinit var prefs: Prefs
     private lateinit var obd: ObdManager
@@ -82,9 +85,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = Prefs(this)
-        obd = ObdManager(applicationContext)
-        gps = GpsSpeed(applicationContext)
+        prefs = CarLink.prefs(this)
+        obd = CarLink.obd(this)
+        gps = CarLink.gps(this)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -97,7 +100,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Drive.appVisible.value = true
+        Drive.screenStarted()
         ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (hasPermissions()) startServices()
     }
@@ -110,21 +113,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        Drive.appVisible.value = false
+        Drive.screenStopped()
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        obd.stop()
-        gps.stop()
+        // The plug and GPS are shared (CarLink) and keep running for the other screen.
     }
 
     private fun startServices() {
         if (started) return
         started = true
-        gps.start()
-        obd.start(prefs.plugAddress)
+        CarLink.startOnce(this)
         Drive.start(this)
     }
 
@@ -225,14 +226,36 @@ class MainActivity : ComponentActivity() {
         launchNavigation(destination)
     }
 
+    /** Open the split-screen copy of Car Screen, which then opens Google Maps beside itself. */
     private fun launchNavigation(destination: String) {
+        if (isSplitHost) {
+            launchMapsBeside(destination)
+            return
+        }
+        try {
+            startActivity(
+                Intent(this, SplitActivity::class.java)
+                    .putExtra(SplitActivity.EXTRA_DESTINATION, destination)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+            launchMapsBeside(destination)
+        }
+    }
+
+    protected fun launchMapsBeside(destination: String) {
         val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
-        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+            .setPackage("com.google.android.apps.maps")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         try {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
             try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination))))
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                )
             } catch (_: Exception) {
                 Toast.makeText(this, "Google Maps isn't installed", Toast.LENGTH_LONG).show()
             }

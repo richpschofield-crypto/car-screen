@@ -127,6 +127,59 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit
 
 @Composable
 fun DrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, onGo: (String) -> Unit, onSettings: () -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth < 900.dp) CompactDrivingScreen(prefs, dash, road, onSettings)
+        else FullDrivingScreen(prefs, dash, road, onGo, onSettings)
+    }
+}
+
+/** Narrow layout for split screen beside Google Maps: big dials, the speed limit and camera warnings. */
+@Composable
+private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, onSettings: () -> Unit) {
+    val p = LocalPalette.current
+    val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
+    val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
+    val limit = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
+
+    Column(Modifier.fillMaxSize().background(p.bg)) {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(dash.time, color = p.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            StatusLight(dash.status)
+            Spacer(Modifier.weight(1f))
+            ActionButton("Settings", onClick = onSettings)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+        Column(
+            Modifier.fillMaxSize().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
+                SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1.2f))
+                RevDial(dash.rpm, Modifier.weight(1f))
+            } else {
+                DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth())
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                limit?.let { LimitSign(it) }
+                road.cameraAheadM?.let { CameraBanner(it) }
+                Spacer(Modifier.weight(1f))
+                if (prefs.gaugeStyle == GaugeStyle.CLASSIC) FuelBar(dash.fuelPct, Modifier.width(180.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, onGo: (String) -> Unit, onSettings: () -> Unit) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
     val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }

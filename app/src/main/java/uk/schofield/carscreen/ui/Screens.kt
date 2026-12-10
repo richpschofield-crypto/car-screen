@@ -211,7 +211,7 @@ private fun FullDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, on
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
 
-        Box(Modifier.fillMaxSize().padding(16.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
             when (prefs.layout) {
                 Layout.MAP_ONLY -> MapArea(prefs, road, onGo, Modifier.fillMaxSize()) {
                     SpeedPill(speedShown, unitLabel, Modifier.align(Alignment.BottomEnd).padding(16.dp))
@@ -250,6 +250,7 @@ private fun FullDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, on
                 )
             }
         }
+        RadioBar(Modifier.fillMaxWidth())
     }
 }
 

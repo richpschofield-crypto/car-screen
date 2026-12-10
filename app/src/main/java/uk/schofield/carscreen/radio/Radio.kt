@@ -1,0 +1,159 @@
+package uk.schofield.carscreen.radio
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** A favourite station, found by name in the free Radio Browser directory. */
+data class Station(
+    val id: String,
+    val label: String,
+    val searchName: String,
+    val exclude: List<String> = emptyList(),
+)
+
+val Favourites = listOf(
+    Station("jackie", "Radio Jackie", "Radio Jackie"),
+    Station("dragon", "Dragon Radio", "Dragon Radio", exclude = listOf("north")),
+    Station("abs90s", "Absolute 90s", "Absolute Radio 90s"),
+)
+
+enum class RadioStatus { OFF, FINDING, BUFFERING, PLAYING, RECONNECTING, NOT_FOUND }
+
+data class RadioState(val station: Station? = null, val status: RadioStatus = RadioStatus.OFF)
+
+/**
+ * Plays internet radio through the tablet's headphone jack (into the car's AUX).
+ * It doesn't duck or pause for other apps, so Google Maps can't talk it down.
+ */
+object Radio {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val main = Handler(Looper.getMainLooper())
+    private var player: ExoPlayer? = null
+    private val _state = MutableStateFlow(RadioState())
+    val state: StateFlow<RadioState> = _state
+    private val streamCache = mutableMapOf<String, String>()
+
+    fun toggle(context: Context, station: Station) {
+        if (_state.value.station?.id == station.id) stop() else play(context.applicationContext, station)
+    }
+
+    fun stop() {
+        main.removeCallbacksAndMessages(null)
+        player?.stop()
+        _state.value = RadioState()
+    }
+
+    private fun play(context: Context, station: Station, refresh: Boolean = false) {
+        main.removeCallbacksAndMessages(null)
+        player?.stop()
+        _state.value = RadioState(station, RadioStatus.FINDING)
+        scope.launch {
+            val url = (if (refresh) null else streamCache[station.id] ?: savedUrl(context, station))
+                ?: withContext(Dispatchers.IO) { findStream(station) }
+            if (_state.value.station?.id != station.id) return@launch
+            if (url == null) {
+                _state.value = RadioState(station, RadioStatus.NOT_FOUND)
+                // Probably no signal: keep trying.
+                main.postDelayed({ if (_state.value.station?.id == station.id) play(context, station, refresh = true) }, 10_000)
+                return@launch
+            }
+            streamCache[station.id] = url
+            saveUrl(context, station, url)
+            val p = playerFor(context)
+            p.setMediaItem(MediaItem.fromUri(url))
+            p.prepare()
+            p.playWhenReady = true
+            _state.value = RadioState(station, RadioStatus.BUFFERING)
+        }
+    }
+
+    private fun playerFor(context: Context): ExoPlayer {
+        player?.let { return it }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 60_000, 2_500, 5_000)
+            .build()
+        val p = ExoPlayer.Builder(context).setLoadControl(loadControl).build()
+        p.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+            /* handleAudioFocus = */ false,
+        )
+        p.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val s = _state.value.station ?: return
+                when (playbackState) {
+                    Player.STATE_READY -> _state.value = RadioState(s, RadioStatus.PLAYING)
+                    Player.STATE_BUFFERING -> _state.value = RadioState(s, RadioStatus.BUFFERING)
+                    else -> {}
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val s = _state.value.station ?: return
+                _state.value = RadioState(s, RadioStatus.RECONNECTING)
+                // Lost signal or the stream moved: look it up again and carry on.
+                main.postDelayed({ if (_state.value.station?.id == s.id) play(context, s, refresh = true) }, 5_000)
+            }
+        })
+        player = p
+        return p
+    }
+
+    private fun savedUrl(context: Context, station: Station): String? =
+        context.getSharedPreferences("car_screen", Context.MODE_PRIVATE).getString("radio_${station.id}", null)
+
+    private fun saveUrl(context: Context, station: Station, url: String) {
+        context.getSharedPreferences("car_screen", Context.MODE_PRIVATE).edit().putString("radio_${station.id}", url).apply()
+    }
+
+    /** Ask Radio Browser for the station's best working stream. */
+    private fun findStream(station: Station): String? {
+        val hosts = listOf("de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info")
+        val name = URLEncoder.encode(station.searchName, "UTF-8")
+        for (host in hosts) {
+            try {
+                val conn = URL("https://$host/json/stations/search?name=$name&countrycode=GB&hidebroken=true&order=votes&reverse=true&limit=20")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 10_000
+                conn.setRequestProperty("User-Agent", "CarScreen/1")
+                val text = try { conn.inputStream.bufferedReader().use { it.readText() } } finally { conn.disconnect() }
+                val arr = JSONArray(text)
+                var bestUrl: String? = null
+                var bestScore = -1
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val n = o.optString("name").lowercase()
+                    if (station.exclude.any { n.contains(it) }) continue
+                    if (o.optInt("lastcheckok", 1) != 1) continue
+                    val url = o.optString("url_resolved").ifEmpty { o.optString("url") }
+                    if (url.isEmpty()) continue
+                    val score = o.optInt("votes") + o.optInt("bitrate") / 4
+                    if (score > bestScore) { bestScore = score; bestUrl = url }
+                }
+                if (bestUrl != null) return bestUrl
+            } catch (_: Exception) {
+                // Try the next directory server.
+            }
+        }
+        return null
+    }
+}

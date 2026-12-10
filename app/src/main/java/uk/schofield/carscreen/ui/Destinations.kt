@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -181,5 +183,44 @@ fun CameraBanner(metres: Int, modifier: Modifier = Modifier) {
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text("CAMERA  $metres m", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** One-tap favourite stations along the bottom of the driving screen. Tap the playing one to stop. */
+@Composable
+fun RadioBar(modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val radio by uk.schofield.carscreen.radio.Radio.state.collectAsState()
+    Row(
+        modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Radio", color = p.muted, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        uk.schofield.carscreen.radio.Favourites.forEach { s ->
+            val on = radio.station?.id == s.id
+            Box(
+                Modifier
+                    .heightIn(min = 52.dp)
+                    .background(if (on) p.accentBg else p.panel2, RoundedCornerShape(12.dp))
+                    .border(1.dp, p.border, RoundedCornerShape(12.dp))
+                    .clickable { uk.schofield.carscreen.radio.Radio.toggle(context, s) }
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(s.label, color = if (on) p.accentText else p.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        val status = when (radio.status) {
+            uk.schofield.carscreen.radio.RadioStatus.OFF -> ""
+            uk.schofield.carscreen.radio.RadioStatus.FINDING -> "Finding station…"
+            uk.schofield.carscreen.radio.RadioStatus.BUFFERING -> "Tuning in…"
+            uk.schofield.carscreen.radio.RadioStatus.PLAYING -> "Playing · tap again to stop"
+            uk.schofield.carscreen.radio.RadioStatus.RECONNECTING -> "Lost signal, reconnecting…"
+            uk.schofield.carscreen.radio.RadioStatus.NOT_FOUND -> "No signal, trying again…"
+        }
+        if (status.isNotEmpty()) Text(status, color = p.muted, fontSize = 15.sp)
     }
 }

@@ -50,15 +50,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".SplitActivity"
-            android:exported="false"
-            android:taskAffinity="uk.schofield.carscreen.split"
-            android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:excludeFromRecents="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
-
         <service
             android:name=".drive.DriveService"
             android:exported="false"

@@ -52,10 +52,7 @@ import java.util.Locale
 
 private enum class Page { DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN }
 
-open class MainActivity : ComponentActivity() {
-
-    /** True for the narrow copy of Car Screen shown beside Google Maps in split screen. */
-    protected open val isSplitHost = false
+class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var obd: ObdManager
@@ -226,35 +223,18 @@ open class MainActivity : ComponentActivity() {
         launchNavigation(destination)
     }
 
-    /** Open the split-screen copy of Car Screen, which then opens Google Maps beside itself. */
     private fun launchNavigation(destination: String) {
-        if (isSplitHost) {
-            launchMapsBeside(destination)
-            return
-        }
-        try {
-            startActivity(
-                Intent(this, SplitActivity::class.java)
-                    .putExtra(SplitActivity.EXTRA_DESTINATION, destination)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (_: Exception) {
-            launchMapsBeside(destination)
-        }
-    }
-
-    protected fun launchMapsBeside(destination: String) {
         val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
         val intent = Intent(Intent.ACTION_VIEW, uri)
             .setPackage("com.google.android.apps.maps")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
             try {
                 startActivity(
                     Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination)))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             } catch (_: Exception) {
                 Toast.makeText(this, "Google Maps isn't installed", Toast.LENGTH_LONG).show()

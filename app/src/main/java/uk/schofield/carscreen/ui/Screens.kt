@@ -91,7 +91,7 @@ fun ActionButton(label: String, primary: Boolean = false, enabled: Boolean = tru
     ) {
         Text(
             label,
-            color = when { !enabled -> p.muted.copy(alpha = 0.5f); primary -> p.accentText; else -> p.text },
+            color = when { !enabled && primary -> p.accentText.copy(alpha = 0.55f); !enabled -> p.muted.copy(alpha = 0.5f); primary -> p.accentText; else -> p.text },
             fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
         )
     }

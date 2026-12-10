@@ -51,6 +51,9 @@ object Radio {
     private val _state = MutableStateFlow(RadioState())
     val state: StateFlow<RadioState> = _state
     private val streamCache = mutableMapOf<String, String>()
+    /** Other streams for the same station to try if one won't play. */
+    private val candidates = mutableMapOf<String, List<String>>()
+    private val failures = mutableMapOf<String, Int>()
 
     fun toggle(context: Context, station: Station) {
         if (_state.value.station?.id == station.id) stop() else play(context.applicationContext, station)
@@ -58,6 +61,7 @@ object Radio {
 
     fun stop() {
         main.removeCallbacksAndMessages(null)
+        failures.clear()
         player?.stop()
         _state.value = RadioState()
     }
@@ -68,7 +72,7 @@ object Radio {
         _state.value = RadioState(station, RadioStatus.FINDING)
         scope.launch {
             val url = (if (refresh) null else streamCache[station.id] ?: savedUrl(context, station))
-                ?: withContext(Dispatchers.IO) { findStream(station) }
+                ?: nextCandidate(station)
             if (_state.value.station?.id != station.id) return@launch
             if (url == null) {
                 _state.value = RadioState(station, RadioStatus.NOT_FOUND)
@@ -84,6 +88,19 @@ object Radio {
             p.playWhenReady = true
             _state.value = RadioState(station, RadioStatus.BUFFERING)
         }
+    }
+
+    /** The next stream to try: works through every listing for the station, then looks them up afresh. */
+    private suspend fun nextCandidate(station: Station): String? {
+        var list = candidates[station.id]
+        val n = failures[station.id] ?: 0
+        if (list == null || n >= list.size) {
+            list = withContext(Dispatchers.IO) { findStreams(station) }
+            candidates[station.id] = list
+            failures[station.id] = 0
+            return list.firstOrNull()
+        }
+        return list[n]
     }
 
     private fun playerFor(context: Context): ExoPlayer {
@@ -109,8 +126,10 @@ object Radio {
             override fun onPlayerError(error: PlaybackException) {
                 val s = _state.value.station ?: return
                 _state.value = RadioState(s, RadioStatus.RECONNECTING)
+                failures[s.id] = (failures[s.id] ?: 0) + 1
+                streamCache.remove(s.id)
                 // Lost signal or the stream moved: look it up again and carry on.
-                main.postDelayed({ if (_state.value.station?.id == s.id) play(context, s, refresh = true) }, 5_000)
+                main.postDelayed({ if (_state.value.station?.id == s.id) play(context, s, refresh = true) }, 2_000)
             }
         })
         player = p
@@ -124,8 +143,8 @@ object Radio {
         context.getSharedPreferences("car_screen", Context.MODE_PRIVATE).edit().putString("radio_${station.id}", url).apply()
     }
 
-    /** Ask Radio Browser for the station's best working stream. */
-    private fun findStream(station: Station): String? {
+    /** Ask Radio Browser for the station's working streams, best first. */
+    private fun findStreams(station: Station): List<String> {
         val hosts = listOf("de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info")
         val name = URLEncoder.encode(station.searchName, "UTF-8")
         for (host in hosts) {
@@ -137,8 +156,7 @@ object Radio {
                 conn.setRequestProperty("User-Agent", "CarScreen/1")
                 val text = try { conn.inputStream.bufferedReader().use { it.readText() } } finally { conn.disconnect() }
                 val arr = JSONArray(text)
-                var bestUrl: String? = null
-                var bestScore = -1
+                val found = ArrayList<Pair<Int, String>>()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val n = o.optString("name").lowercase()
@@ -146,14 +164,18 @@ object Radio {
                     if (o.optInt("lastcheckok", 1) != 1) continue
                     val url = o.optString("url_resolved").ifEmpty { o.optString("url") }
                     if (url.isEmpty()) continue
-                    val score = o.optInt("votes") + o.optInt("bitrate") / 4
-                    if (score > bestScore) { bestScore = score; bestUrl = url }
+                    // Prefer secure, well-voted, standard-quality streams (very high bitrates drop out on mobile data).
+                    val kbps = o.optInt("bitrate")
+                    var score = o.optInt("votes")
+                    if (url.startsWith("https")) score += 50
+                    if (kbps in 48..192) score += 30
+                    found.add(score to url)
                 }
-                if (bestUrl != null) return bestUrl
+                if (found.isNotEmpty()) return found.sortedByDescending { it.first }.map { it.second }.distinct()
             } catch (_: Exception) {
                 // Try the next directory server.
             }
         }
-        return null
+        return emptyList()
     }
 }

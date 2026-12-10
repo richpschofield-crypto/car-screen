@@ -26,11 +26,20 @@ class Prefs(context: Context) {
         private set
     var plugName by mutableStateOf(sp.getString("plugName", null))
         private set
+    var homeAddress by mutableStateOf(sp.getString("homeAddress", "") ?: "")
+        private set
+    var workAddress by mutableStateOf(sp.getString("workAddress", "") ?: "")
+        private set
+    var overlayAsked: Boolean
+        get() = sp.getBoolean("overlayAsked", false)
+        set(v) { sp.edit().putBoolean("overlayAsked", v).apply() }
 
     fun changeLayout(v: Layout) { layout = v; sp.edit().putString("layout", v.name).apply() }
     fun changeGaugeStyle(v: GaugeStyle) { gaugeStyle = v; sp.edit().putString("gaugeStyle", v.name).apply() }
     fun changeUnit(v: SpeedUnit) { unit = v; sp.edit().putString("unit", v.name).apply() }
     fun changeColourMode(v: ColourMode) { colourMode = v; sp.edit().putString("colourMode", v.name).apply() }
+    fun changeHome(v: String) { homeAddress = v; sp.edit().putString("homeAddress", v).apply() }
+    fun changeWork(v: String) { workAddress = v; sp.edit().putString("workAddress", v).apply() }
     fun setPlug(address: String?, name: String?) {
         plugAddress = address
         plugName = name

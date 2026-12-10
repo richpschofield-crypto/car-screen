@@ -35,6 +35,8 @@ import uk.schofield.carscreen.GaugeStyle
 import uk.schofield.carscreen.Layout
 import uk.schofield.carscreen.Prefs
 import uk.schofield.carscreen.SpeedUnit
+import uk.schofield.carscreen.drive.RoadState
+import uk.schofield.carscreen.map.MapPanel
 import uk.schofield.carscreen.obd.CarScan
 import uk.schofield.carscreen.obd.FoundDevice
 import uk.schofield.carscreen.obd.PlugStatus
@@ -124,7 +126,7 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit
 // ---------------- Driving screen ----------------
 
 @Composable
-fun DrivingScreen(prefs: Prefs, dash: DashState, onSettings: () -> Unit) {
+fun DrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, onGo: (String) -> Unit, onSettings: () -> Unit) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
     val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
@@ -158,12 +160,11 @@ fun DrivingScreen(prefs: Prefs, dash: DashState, onSettings: () -> Unit) {
 
         Box(Modifier.fillMaxSize().padding(16.dp)) {
             when (prefs.layout) {
-                Layout.MAP_ONLY -> Box(Modifier.fillMaxSize()) {
-                    MapPlaceholder(Modifier.fillMaxSize())
+                Layout.MAP_ONLY -> MapArea(prefs, road, onGo, Modifier.fillMaxSize()) {
                     SpeedPill(speedShown, unitLabel, Modifier.align(Alignment.BottomEnd).padding(16.dp))
                 }
                 Layout.MAP_GAUGES -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    MapPlaceholder(Modifier.weight(1.25f).fillMaxHeight())
+                    MapArea(prefs, road, onGo, Modifier.weight(1.25f).fillMaxHeight())
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
                             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -220,15 +221,26 @@ private fun SpeedDial(speed: Int?, unit: SpeedUnit, unitLabel: String, modifier:
     )
 }
 
+/** The map with Home/Work/search across the top, and the speed limit and camera warnings on it. */
 @Composable
-private fun MapPlaceholder(modifier: Modifier) {
-    val p = LocalPalette.current
-    Panel(modifier) {
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Map", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text("The map and navigation arrive in stage 2", color = p.muted, fontSize = 16.sp, textAlign = TextAlign.Center)
+private fun MapArea(
+    prefs: Prefs,
+    road: RoadState,
+    onGo: (String) -> Unit,
+    modifier: Modifier,
+    extra: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
+) {
+    val limit = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
+    MapPanel(nightMode = prefs.colourMode == ColourMode.NIGHT, modifier = modifier) {
+        DestinationBar(prefs, onGo, Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp))
+        Column(
+            Modifier.align(Alignment.BottomStart).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            road.cameraAheadM?.let { CameraBanner(it) }
+            limit?.let { LimitSign(it) }
         }
+        extra()
     }
 }
 
@@ -245,6 +257,8 @@ fun SettingsScreen(
     onCarScan: () -> Unit,
     onHomeSettings: () -> Unit,
     onBluetoothSettings: () -> Unit,
+    overlayAllowed: Boolean,
+    onOverlaySettings: () -> Unit,
 ) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxSize().background(p.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -274,6 +288,13 @@ fun SettingsScreen(
         }
         SettingRow("Tablet home screen", "Car Screen is set up to be the home screen. Change it here if you need the normal one.") {
             ActionButton("Home screen settings", onClick = onHomeSettings)
+        }
+        SettingRow(
+            "Floating panel over Google Maps",
+            if (overlayAllowed) "On: your speed, the speed limit and camera warnings float over Google Maps. Drag it to move it, tap it to come back here."
+            else "Off: allow Car Screen to \"display over other apps\" to see your speed and limits over Google Maps.",
+        ) {
+            ActionButton(if (overlayAllowed) "Change" else "Allow", primary = !overlayAllowed, onClick = onOverlaySettings)
         }
         SettingRow("Bluetooth", "Turn Bluetooth on if the plug status says it's off.") {
             ActionButton("Bluetooth settings", onClick = onBluetoothSettings)

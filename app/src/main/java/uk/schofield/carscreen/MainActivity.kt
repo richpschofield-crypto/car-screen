@@ -5,6 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import android.widget.Toast
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
@@ -30,6 +33,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import uk.schofield.carscreen.drive.Drive
+import uk.schofield.carscreen.drive.RoadInfo
 import uk.schofield.carscreen.obd.ObdManager
 import uk.schofield.carscreen.obd.PlugStatus
 import uk.schofield.carscreen.ui.CarScanScreen
@@ -53,6 +58,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var obd: ObdManager
     private lateinit var gps: GpsSpeed
     private var started = false
+    private var overlayAllowed by mutableStateOf(false)
+    /** A destination waiting while the "display over other apps" setting is open. */
+    private var pendingDestination: String? = null
 
     private val neededPermissions: Array<String>
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
@@ -89,12 +97,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Drive.appVisible.value = true
         ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (hasPermissions()) startServices()
     }
 
+    override fun onResume() {
+        super.onResume()
+        overlayAllowed = Settings.canDrawOverlays(this)
+        pendingDestination?.let { pendingDestination = null; launchNavigation(it) }
+    }
+
     override fun onStop() {
         super.onStop()
+        Drive.appVisible.value = false
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
     }
 
@@ -109,6 +125,7 @@ class MainActivity : ComponentActivity() {
         started = true
         gps.start()
         obd.start(prefs.plugAddress)
+        Drive.start(this)
     }
 
     @Composable
@@ -126,6 +143,7 @@ class MainActivity : ComponentActivity() {
         val found by obd.found.collectAsState()
         val findingPlugs by obd.scanningForPlugs.collectAsState()
         val scan by obd.carScan.collectAsState()
+        val road by RoadInfo.state.collectAsState()
 
         var now by remember { mutableStateOf(clock()) }
         LaunchedEffect(Unit) {
@@ -152,6 +170,8 @@ class MainActivity : ComponentActivity() {
                             speedFromGps = obdSpeed == null,
                             fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
                         ),
+                        road = road,
+                        onGo = { navigateTo(it) },
                         onSettings = { page = Page.SETTINGS },
                     )
                 }
@@ -165,6 +185,8 @@ class MainActivity : ComponentActivity() {
                     onCarScan = { page = Page.CAR_SCAN },
                     onHomeSettings = { openSettings(Settings.ACTION_HOME_SETTINGS) },
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
+                    overlayAllowed = overlayAllowed,
+                    onOverlaySettings = { openOverlaySettings() },
                 )
                 Page.PLUG_PICKER -> PlugPickerScreen(
                     found = found,
@@ -188,6 +210,40 @@ class MainActivity : ComponentActivity() {
                     onBack = { page = Page.SETTINGS },
                 )
             }
+        }
+    }
+
+    /** Start Google Maps navigation. The first time, ask to allow the floating panel before going. */
+    private fun navigateTo(destination: String) {
+        if (!Settings.canDrawOverlays(this) && !prefs.overlayAsked) {
+            prefs.overlayAsked = true
+            pendingDestination = destination
+            Toast.makeText(this, "Allow Car Screen to display over other apps, then come back", Toast.LENGTH_LONG).show()
+            openOverlaySettings()
+            return
+        }
+        launchNavigation(destination)
+    }
+
+    private fun launchNavigation(destination: String) {
+        val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
+        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination))))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Google Maps isn't installed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openOverlaySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+            openSettings(Settings.ACTION_SETTINGS)
         }
     }
 

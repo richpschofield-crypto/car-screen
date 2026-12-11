@@ -26,6 +26,9 @@ class Prefs(context: Context) {
         private set
     var plugName by mutableStateOf(sp.getString("plugName", null))
         private set
+    var navFullMap by mutableStateOf(sp.getBoolean("navFullMap", false))
+        private set
+    fun changeNavFullMap(v: Boolean) { navFullMap = v; sp.edit().putBoolean("navFullMap", v).apply() }
     var homeAddress by mutableStateOf(sp.getString("homeAddress", "") ?: "")
         private set
     var workAddress by mutableStateOf(sp.getString("workAddress", "") ?: "")

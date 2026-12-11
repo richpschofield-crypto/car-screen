@@ -215,6 +215,7 @@ fun NavigatingScreen(
                 color = p.text, fontSize = 18.sp, maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
+            ActionButton(if (prefs.navFullMap) "Show dials" else "Full map") { prefs.changeNavFullMap(!prefs.navFullMap) }
             ActionButton(if (nav.status == NavStatus.ARRIVED) "Done" else "End route", primary = true, onClick = onEnd)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
@@ -242,7 +243,7 @@ fun NavigatingScreen(
                     }
                 }
             }
-            Column(
+            if (!prefs.navFullMap) Column(
                 Modifier.weight(1f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

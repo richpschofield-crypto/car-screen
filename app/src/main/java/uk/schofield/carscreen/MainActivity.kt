@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.install(this)
         prefs = CarLink.prefs(this)
         obd = CarLink.obd(this)
         gps = CarLink.gps(this)
@@ -150,6 +151,7 @@ class MainActivity : ComponentActivity() {
         // The home page only exists in the photo look.
         if (page == Page.HOME && !photo) page = Page.DRIVING
         val mainPage = if (photo) Page.HOME else Page.DRIVING
+        var problemReport by remember { mutableStateOf(Crash.report()) }
         val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             val which = pickingCarPhoto
             if (uri != null && which != null) saveCarPhoto(which, uri)
@@ -275,6 +277,9 @@ class MainActivity : ComponentActivity() {
                         pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onStandardCarPhotos = { clearCarPhotos() },
+                    problemReport = problemReport,
+                    onShareProblem = { shareProblem() },
+                    onClearProblem = { Crash.clear(); problemReport = null },
                 )
                 Page.PLUG_PICKER -> PlugPickerScreen(
                     found = found,
@@ -309,6 +314,16 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MaybePhoto(photo: Boolean, content: @Composable () -> Unit) {
         if (photo) PhotoBackdrop(prefs, dim = 0.35f, content = content) else content()
+    }
+
+    private fun shareProblem() {
+        val text = Crash.report() ?: return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Car Screen problem report")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(send, "Share problem report"))
     }
 
     private fun openApp(pkg: String, name: String) {

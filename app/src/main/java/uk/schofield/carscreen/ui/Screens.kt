@@ -416,6 +416,9 @@ fun SettingsScreen(
     customCarPhotos: Boolean = false,
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
+    problemReport: String? = null,
+    onShareProblem: () -> Unit = {},
+    onClearProblem: () -> Unit = {},
 ) {
     val p = LocalPalette.current
     Column(
@@ -491,6 +494,14 @@ fun SettingsScreen(
         }
         SettingRow("Bluetooth", "Turn Bluetooth on if the plug status says it's off.") {
             ActionButton("Bluetooth settings", onClick = onBluetoothSettings)
+        }
+        if (problemReport != null) {
+            SettingRow("Problem report", problemReport.lineSequence().firstOrNull() ?: "Car Screen had a problem.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Share", primary = true, onClick = onShareProblem)
+                    ActionButton("Clear", onClick = onClearProblem)
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(

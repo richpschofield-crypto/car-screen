@@ -21,11 +21,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.10.2"
+          gradle-version: "8.13"
 
       - name: Build the app
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
           set -o pipefail
           gradle :app:assembleRelease 2>&1 | tee build.log

@@ -35,6 +35,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import uk.schofield.carscreen.drive.Drive
 import uk.schofield.carscreen.drive.RoadInfo
+import uk.schofield.carscreen.nav.GoogleNav
+import uk.schofield.carscreen.ui.NavigatingScreen
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import uk.schofield.carscreen.obd.ObdManager
 import uk.schofield.carscreen.obd.PlugStatus
 import uk.schofield.carscreen.ui.CarScanScreen
@@ -59,8 +63,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var gps: GpsSpeed
     private var started = false
     private var overlayAllowed by mutableStateOf(false)
-    /** A destination waiting while the "display over other apps" setting is open. */
-    private var pendingDestination: String? = null
+    /** Where Google navigation inside Car Screen is taking us, if anywhere. */
+    private var navTarget by mutableStateOf<String?>(null)
 
     private val neededPermissions: Array<String>
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
@@ -105,7 +109,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         overlayAllowed = Settings.canDrawOverlays(this)
-        pendingDestination?.let { pendingDestination = null; launchNavigation(it) }
     }
 
     override fun onStop() {
@@ -153,8 +156,26 @@ class MainActivity : ComponentActivity() {
                 page = if (page == Page.SETTINGS) Page.DRIVING else Page.SETTINGS
             }
 
+            val navState by GoogleNav.state.collectAsState()
             if (!permitted) {
                 PermissionScreen { launcher.launch(neededPermissions) }
+            } else if (navTarget != null && page == Page.DRIVING) {
+                val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
+                NavigatingScreen(
+                    prefs = prefs,
+                    dash = DashState(
+                        time = now,
+                        status = status,
+                        rpm = if (status == PlugStatus.CONNECTED) live.rpm else null,
+                        speedKmh = obdSpeed ?: gpsKmh,
+                        speedFromGps = obdSpeed == null,
+                        fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
+                    ),
+                    nav = navState,
+                    onEnd = { GoogleNav.stop(); navTarget = null },
+                    onRetry = { navTarget?.let { startInAppNav(it) } },
+                    onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; launchNavigation(it) } },
+                )
             } else when (page) {
                 Page.DRIVING -> {
                     val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
@@ -211,18 +232,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Start Google Maps navigation. The first time, ask to allow the floating panel before going. */
+    /** Navigate inside Car Screen with Google's turn-by-turn directions. */
     private fun navigateTo(destination: String) {
-        if (!Settings.canDrawOverlays(this) && !prefs.overlayAsked) {
-            prefs.overlayAsked = true
-            pendingDestination = destination
-            Toast.makeText(this, "Allow Car Screen to display over other apps, then come back", Toast.LENGTH_LONG).show()
-            openOverlaySettings()
-            return
-        }
-        launchNavigation(destination)
+        navTarget = destination
+        startInAppNav(destination)
     }
 
+    private fun startInAppNav(destination: String) {
+        lifecycleScope.launch { GoogleNav.start(this@MainActivity, destination) }
+    }
+
+    /** Fallback: open the Google Maps app instead. */
     private fun launchNavigation(destination: String) {
         val uri = Uri.parse("google.navigation:q=" + Uri.encode(destination) + "&mode=d")
         val intent = Intent(Intent.ACTION_VIEW, uri)

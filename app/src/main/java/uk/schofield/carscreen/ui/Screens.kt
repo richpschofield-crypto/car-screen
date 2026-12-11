@@ -37,6 +37,9 @@ import uk.schofield.carscreen.Prefs
 import uk.schofield.carscreen.SpeedUnit
 import uk.schofield.carscreen.drive.RoadState
 import uk.schofield.carscreen.map.MapPanel
+import uk.schofield.carscreen.nav.NavPanel
+import uk.schofield.carscreen.nav.NavState
+import uk.schofield.carscreen.nav.NavStatus
 import uk.schofield.carscreen.obd.CarScan
 import uk.schofield.carscreen.obd.FoundDevice
 import uk.schofield.carscreen.obd.PlugStatus
@@ -175,6 +178,84 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
                 if (prefs.gaugeStyle == GaugeStyle.CLASSIC) FuelBar(dash.fuelPct, Modifier.width(180.dp))
             }
         }
+    }
+}
+
+/** Google navigation inside Car Screen: the route on the left, your dials on the right, radio along the bottom. */
+@Composable
+fun NavigatingScreen(
+    prefs: Prefs,
+    dash: DashState,
+    nav: NavState,
+    onEnd: () -> Unit,
+    onRetry: () -> Unit,
+    onGoogleMaps: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
+    val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
+
+    Column(Modifier.fillMaxSize().background(p.bg)) {
+        Row(
+            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(dash.time, color = p.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            StatusLight(dash.status)
+            Text(
+                when (nav.status) {
+                    NavStatus.FINDING -> "Finding ${nav.destination}…"
+                    NavStatus.STARTING, NavStatus.ROUTING -> "Working out the route…"
+                    NavStatus.GUIDING -> "To ${nav.destination}"
+                    NavStatus.ARRIVED -> "Arrived at ${nav.destination}"
+                    NavStatus.FAILED -> nav.message ?: "Navigation stopped"
+                    NavStatus.IDLE -> ""
+                },
+                color = p.text, fontSize = 18.sp, maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            ActionButton(if (nav.status == NavStatus.ARRIVED) "Done" else "End route", primary = true, onClick = onEnd)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+        Row(
+            Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Box(Modifier.weight(1.8f).fillMaxHeight()) {
+                NavPanel(Modifier.fillMaxSize())
+                if (nav.status == NavStatus.FAILED) {
+                    Column(
+                        Modifier.align(Alignment.Center)
+                            .background(p.panel, RoundedCornerShape(16.dp))
+                            .border(1.dp, p.border, RoundedCornerShape(16.dp))
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(nav.message ?: "Navigation stopped", color = p.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ActionButton("Try again", primary = true, onClick = onRetry)
+                            ActionButton("Use Google Maps app", onClick = onGoogleMaps)
+                            ActionButton("Back", onClick = onEnd)
+                        }
+                    }
+                }
+            }
+            Column(
+                Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
+                    SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1.1f))
+                    RevDial(dash.rpm, Modifier.weight(1f))
+                } else {
+                    DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth())
+                }
+            }
+        }
+        RadioBar(Modifier.fillMaxWidth())
     }
 }
 

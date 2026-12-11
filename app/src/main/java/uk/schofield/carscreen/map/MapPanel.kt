@@ -2,7 +2,7 @@ package uk.schofield.carscreen.map
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
+import android.os.Bundle
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -25,33 +25,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraUpdateFactory
-import org.maplibre.android.location.LocationComponentActivationOptions
-import org.maplibre.android.location.LocationComponentOptions
-import org.maplibre.android.location.OnCameraTrackingChangedListener
-import org.maplibre.android.location.modes.CameraMode
-import org.maplibre.android.location.modes.RenderMode
-import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapLibreMapOptions
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.MapsInitializer
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import uk.schofield.carscreen.ui.ActionButton
 import uk.schofield.carscreen.ui.LocalPalette
 
-/** Holds the map view and passes the screen's start/stop events on to it. */
+/** Holds Google's map view and passes the screen's start/stop events on to it. */
 private class MapHolder(context: Context) {
     val mapView: MapView
     private var started = false
     private var resumed = false
     private var destroyed = false
-    var locationActive = false
 
     init {
-        MapLibre.getInstance(context)
-        val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
-        mapView = MapView(context, options)
-        mapView.onCreate(null)
+        try { MapsInitializer.initialize(context) } catch (_: Exception) {}
+        mapView = MapView(context)
+        mapView.onCreate(Bundle())
     }
 
     fun on(event: Lifecycle.Event) {
@@ -75,7 +69,8 @@ private class MapHolder(context: Context) {
 }
 
 /**
- * The OpenStreetMap map that follows the car. Anything passed in [content] is drawn on top of it.
+ * Google's map, following the car (the same map Google navigation uses).
+ * Anything passed in [content] is drawn on top of it.
  */
 @Composable
 fun MapPanel(nightMode: Boolean, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit = {}) {
@@ -83,28 +78,36 @@ fun MapPanel(nightMode: Boolean, modifier: Modifier = Modifier, content: @Compos
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val holder = remember { MapHolder(context) }
-    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var map by remember { mutableStateOf<GoogleMap?>(null) }
     var following by remember { mutableStateOf(true) }
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event -> holder.on(event) }
         lifecycle.addObserver(observer)
+        // Catch up if the screen is already running when the map appears.
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) holder.on(Lifecycle.Event.ON_START)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) holder.on(Lifecycle.Event.ON_RESUME)
         onDispose {
             lifecycle.removeObserver(observer)
             holder.destroy()
         }
     }
 
-    LaunchedEffect(nightMode) {
+    LaunchedEffect(Unit) {
         holder.mapView.getMapAsync { m ->
+            setUp(m) { following = false }
             map = m
-            m.uiSettings.isRotateGesturesEnabled = false
-            m.uiSettings.isTiltGesturesEnabled = false
-            m.setStyle(Style.Builder().fromJson(MapStyle.json(nightMode))) { style ->
-                followCar(context, holder, m, style, nightMode) { following = false }
-                following = true
-            }
         }
+    }
+
+    LaunchedEffect(map, nightMode) {
+        map?.let { m ->
+            try { m.setMapStyle(if (nightMode) MapStyleOptions(NIGHT_STYLE) else null) } catch (_: Exception) {}
+        }
+    }
+
+    LaunchedEffect(map, following) {
+        map?.let { m -> followCar(m, enabled = following) }
     }
 
     Box(
@@ -116,53 +119,63 @@ fun MapPanel(nightMode: Boolean, modifier: Modifier = Modifier, content: @Compos
         content()
         if (!following) {
             Box(Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
-                ActionButton("Re-centre", primary = true) {
-                    map?.locationComponent?.cameraMode = CameraMode.TRACKING_GPS
-                    following = true
-                }
+                ActionButton("Re-centre", primary = true) { following = true }
             }
         }
     }
 }
 
 @SuppressLint("MissingPermission")
-private fun followCar(
-    context: Context,
-    holder: MapHolder,
-    map: MapLibreMap,
-    style: Style,
-    nightMode: Boolean,
-    onStoppedFollowing: () -> Unit,
-) {
+private fun setUp(map: GoogleMap, onStoppedFollowing: () -> Unit) {
     try {
-        val puck = Color.parseColor(MapStyle.puckColour(nightMode))
-        val options = LocationComponentOptions.builder(context)
-            .foregroundTintColor(puck)
-            .foregroundStaleTintColor(puck)
-            .bearingTintColor(puck)
-            .accuracyAlpha(0f)
-            .build()
-        val lc = map.locationComponent
-        if (!holder.locationActive) {
-            lc.activateLocationComponent(
-                LocationComponentActivationOptions.builder(context, style)
-                    .locationComponentOptions(options)
-                    .useDefaultLocationEngine(true)
-                    .build()
-            )
-            lc.addOnCameraTrackingChangedListener(object : OnCameraTrackingChangedListener {
-                override fun onCameraTrackingDismissed() { onStoppedFollowing() }
-                override fun onCameraTrackingChanged(currentMode: Int) {}
-            })
-            holder.locationActive = true
-            map.moveCamera(CameraUpdateFactory.zoomTo(16.0))
-        } else {
-            lc.applyStyle(options)
-        }
-        lc.isLocationComponentEnabled = true
-        lc.cameraMode = CameraMode.TRACKING_GPS
-        lc.renderMode = RenderMode.GPS
-    } catch (_: Exception) {
-        // Location not available yet; the map still shows.
+        map.uiSettings.isMyLocationButtonEnabled = false
+        map.uiSettings.isMapToolbarEnabled = false
+        map.uiSettings.isZoomControlsEnabled = false
+        map.uiSettings.isCompassEnabled = false
+        map.uiSettings.isRotateGesturesEnabled = false
+        map.uiSettings.isTiltGesturesEnabled = false
+        map.isTrafficEnabled = true
+        map.isBuildingsEnabled = true
+        map.isMyLocationEnabled = true
+        map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(51.410, -0.305), 15f))
+    } catch (_: Exception) {}
+    // A drag or pinch by hand stops following until Re-centre is tapped.
+    map.setOnCameraMoveStartedListener { reason ->
+        if (reason == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) onStoppedFollowing()
     }
 }
+
+/** Keep the map centred on the car, pointing the way it is driving. */
+@Suppress("DEPRECATION")
+private fun followCar(map: GoogleMap, enabled: Boolean) {
+    if (!enabled) { map.setOnMyLocationChangeListener(null); return }
+    map.setOnMyLocationChangeListener { loc ->
+        val pos = CameraPosition.Builder()
+            .target(LatLng(loc.latitude, loc.longitude))
+            .zoom(16f)
+            .bearing(if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2f) loc.bearing else map.cameraPosition.bearing)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 900, null)
+    }
+    map.myLocation?.let { loc ->
+        map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(loc.latitude, loc.longitude), 16f))
+    }
+}
+
+/** Google's standard dark map, for night mode. */
+private const val NIGHT_STYLE = """
+[
+  {"elementType":"geometry","stylers":[{"color":"#242f3e"}]},
+  {"elementType":"labels.text.fill","stylers":[{"color":"#d0d6de"}]},
+  {"elementType":"labels.text.stroke","stylers":[{"color":"#1a222c"}]},
+  {"featureType":"poi","elementType":"geometry","stylers":[{"color":"#2b3644"}]},
+  {"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#263c3f"}]},
+  {"featureType":"road","elementType":"geometry","stylers":[{"color":"#38414e"}]},
+  {"featureType":"road","elementType":"geometry.stroke","stylers":[{"color":"#212a37"}]},
+  {"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#746855"}]},
+  {"featureType":"road.highway","elementType":"geometry.stroke","stylers":[{"color":"#1f2835"}]},
+  {"featureType":"transit","elementType":"geometry","stylers":[{"color":"#2f3948"}]},
+  {"featureType":"water","elementType":"geometry","stylers":[{"color":"#17263c"}]},
+  {"featureType":"water","elementType":"labels.text.fill","stylers":[{"color":"#7f93a8"}]}
+]
+"""

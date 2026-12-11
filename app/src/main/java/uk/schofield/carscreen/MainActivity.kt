@@ -49,12 +49,19 @@ import uk.schofield.carscreen.ui.PermissionScreen
 import uk.schofield.carscreen.ui.PlugPickerScreen
 import uk.schofield.carscreen.ui.SettingsScreen
 import uk.schofield.carscreen.ui.paletteFor
+import uk.schofield.carscreen.ui.PhotoHomeScreen
+import uk.schofield.carscreen.ui.PhotoBackdrop
+import uk.schofield.carscreen.ui.CarCheckScreen
+import uk.schofield.carscreen.ui.StartupAnimation
+import uk.schofield.carscreen.ui.DockItem
+import uk.schofield.carscreen.ui.carPhotoFile
+import androidx.activity.result.PickVisualMediaRequest
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Page { DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN }
+private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK }
 
 class MainActivity : ComponentActivity() {
 
@@ -65,6 +72,10 @@ class MainActivity : ComponentActivity() {
     private var overlayAllowed by mutableStateOf(false)
     /** Where Google navigation inside Car Screen is taking us, if anywhere. */
     private var navTarget by mutableStateOf<String?>(null)
+    /** True while the start-up animation should be showing. */
+    private var startupPending by mutableStateOf(false)
+    /** Which car photo ("front" or "rear") the photo picker is choosing. */
+    private var pickingCarPhoto: String? = null
 
     private val neededPermissions: Array<String>
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
@@ -102,6 +113,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Drive.screenStarted()
+        if (uk.schofield.carscreen.ui.shouldPlayStartup(prefs)) startupPending = true
         ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (hasPermissions()) startServices()
     }
@@ -114,6 +126,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         Drive.screenStopped()
+        prefs.lastLeftAt = System.currentTimeMillis()
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
     }
 
@@ -132,7 +145,16 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App() {
         var permitted by remember { mutableStateOf(hasPermissions()) }
-        var page by remember { mutableStateOf(Page.DRIVING) }
+        var page by remember { mutableStateOf(if (prefs.look == Look.PHOTO) Page.HOME else Page.DRIVING) }
+        val photo = prefs.look == Look.PHOTO
+        // The home page only exists in the photo look.
+        if (page == Page.HOME && !photo) page = Page.DRIVING
+        val mainPage = if (photo) Page.HOME else Page.DRIVING
+        val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            val which = pickingCarPhoto
+            if (uri != null && which != null) saveCarPhoto(which, uri)
+            pickingCarPhoto = null
+        }
         val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             permitted = hasPermissions()
             if (permitted) startServices()
@@ -151,15 +173,30 @@ class MainActivity : ComponentActivity() {
             while (true) { now = clock(); gps.expireIfStale(); delay(1000) }
         }
 
+        val dash = run {
+            val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
+            DashState(
+                time = now,
+                status = status,
+                rpm = if (status == PlugStatus.CONNECTED) live.rpm else null,
+                speedKmh = obdSpeed ?: gpsKmh,
+                speedFromGps = obdSpeed == null,
+                fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
+            )
+        }
+
         CompositionLocalProvider(LocalPalette provides paletteFor(prefs.colourMode)) {
-            BackHandler(enabled = permitted && page != Page.DRIVING) {
-                page = if (page == Page.SETTINGS) Page.DRIVING else Page.SETTINGS
+            BackHandler(enabled = permitted && page != mainPage) {
+                page = when (page) {
+                    Page.SETTINGS, Page.CAR_CHECK, Page.DRIVING -> mainPage
+                    else -> Page.SETTINGS
+                }
             }
 
             val navState by GoogleNav.state.collectAsState()
             if (!permitted) {
                 PermissionScreen { launcher.launch(neededPermissions) }
-            } else if (navTarget != null && page == Page.DRIVING) {
+            } else if (navTarget != null && (page == Page.DRIVING || page == Page.HOME)) {
                 val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
                 NavigatingScreen(
                     prefs = prefs,
@@ -176,7 +213,32 @@ class MainActivity : ComponentActivity() {
                     onRetry = { navTarget?.let { startInAppNav(it) } },
                     onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; launchNavigation(it) } },
                 )
-            } else when (page) {
+            } else if (page == Page.HOME) {
+                PhotoHomeScreen(
+                    prefs = prefs,
+                    dash = dash,
+                    nightMap = prefs.colourMode == ColourMode.NIGHT,
+                    onGoHome = { navigateTo(prefs.homeAddress) },
+                    onSetHome = { prefs.changeLayout(Layout.MAP_ONLY); page = Page.DRIVING },
+                    onDock = { item ->
+                        when (item) {
+                            DockItem.MAPS -> { prefs.changeLayout(Layout.MAP_ONLY); page = Page.DRIVING }
+                            DockItem.GAUGES -> { prefs.changeLayout(Layout.GAUGES_ONLY); page = Page.DRIVING }
+                            DockItem.CAR -> page = Page.CAR_CHECK
+                            DockItem.RADIO -> {
+                                val st = uk.schofield.carscreen.radio.Radio.state.value.station
+                                uk.schofield.carscreen.radio.Radio.toggle(this@MainActivity, st ?: uk.schofield.carscreen.radio.Favourites.first())
+                            }
+                            DockItem.MUSIC -> openApp("com.apple.android.music", "Apple Music")
+                            DockItem.AUDIBLE -> openApp("com.audible.application", "Audible")
+                        }
+                    },
+                    onSettings = { page = Page.SETTINGS },
+                )
+            } else if (page == Page.CAR_CHECK) {
+                CarCheckScreen(prefs = prefs, dash = dash, onBack = { page = mainPage })
+            } else MaybePhoto(photo) { when (page) {
+                Page.HOME, Page.CAR_CHECK -> {}
                 Page.DRIVING -> {
                     val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
                     DrivingScreen(
@@ -192,6 +254,7 @@ class MainActivity : ComponentActivity() {
                         road = road,
                         onGo = { navigateTo(it) },
                         onSettings = { page = Page.SETTINGS },
+                        onHome = if (photo) ({ page = Page.HOME }) else null,
                     )
                 }
                 Page.SETTINGS -> SettingsScreen(
@@ -199,13 +262,19 @@ class MainActivity : ComponentActivity() {
                     status = status,
                     fuelSupported = obd.fuelSupported(),
                     version = versionName(),
-                    onBack = { page = Page.DRIVING },
+                    onBack = { page = mainPage },
                     onFindPlug = { obd.findPlugs(); page = Page.PLUG_PICKER },
                     onCarScan = { page = Page.CAR_SCAN },
                     onHomeSettings = { openSettings(Settings.ACTION_HOME_SETTINGS) },
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
                     overlayAllowed = overlayAllowed,
                     onOverlaySettings = { openOverlaySettings() },
+                    customCarPhotos = hasCustomCarPhotos(),
+                    onPickCarPhoto = { which ->
+                        pickingCarPhoto = which
+                        pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onStandardCarPhotos = { clearCarPhotos() },
                 )
                 Page.PLUG_PICKER -> PlugPickerScreen(
                     found = found,
@@ -228,8 +297,53 @@ class MainActivity : ComponentActivity() {
                     onShare = { shareScan() },
                     onBack = { page = Page.SETTINGS },
                 )
+            } }
+
+            if (startupPending && permitted && photo) {
+                StartupAnimation(onDone = { startupPending = false })
             }
         }
+    }
+
+    /** Draws the photo background behind a screen in the photo look; does nothing in the classic look. */
+    @Composable
+    private fun MaybePhoto(photo: Boolean, content: @Composable () -> Unit) {
+        if (photo) PhotoBackdrop(prefs, dim = 0.35f, content = content) else content()
+    }
+
+    private fun openApp(pkg: String, name: String) {
+        val intent = packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        else Toast.makeText(this, "$name isn't installed on this tablet", Toast.LENGTH_LONG).show()
+    }
+
+    private fun hasCustomCarPhotos(): Boolean {
+        prefs.carPhotosVersion // re-read when photos change
+        return carPhotoFile(this, "front").exists() || carPhotoFile(this, "rear").exists()
+    }
+
+    /** Copy the chosen picture onto the tablet, shrunk to a sensible size. It never leaves the tablet. */
+    private fun saveCarPhoto(which: String, uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 1600) sample *= 2
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return
+            carPhotoFile(this, which).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+            prefs.carPhotosChanged()
+            Toast.makeText(this, "Car photo saved", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Couldn't use that photo", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun clearCarPhotos() {
+        listOf("front", "rear", "side", "top").forEach { carPhotoFile(this, it).delete() }
+        prefs.carPhotosChanged()
     }
 
     /** Navigate inside Car Screen with Google's turn-by-turn directions. */

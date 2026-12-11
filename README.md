@@ -1,6 +1,6 @@
 # Car Screen
 
-A glance screen for the car: map, classic or digital gauges from the OBD plug, day and night colours.
+A glance screen for the car: map, classic or digital gauges from the OBD plug, day and night colours, and a Photo look with a Kingston riverside background, frosted panels and an icon bar.
 
 ## Installing on the tablet
 
@@ -14,4 +14,8 @@ Each push to `main` builds a new version automatically.
 
 ## Privacy
 
-Nothing personal is kept in this repository. Settings, trips and car scan results stay on the tablet.
+Nothing personal is kept in this repository. Settings, trips, car scan results and your own car photos stay on the tablet.
+
+## Credits
+
+See CREDITS.md for the background photo licence.

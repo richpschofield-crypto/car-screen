@@ -9,6 +9,8 @@ enum class Layout { MAP_ONLY, MAP_GAUGES, GAUGES_ONLY }
 enum class GaugeStyle { CLASSIC, DIGITAL }
 enum class SpeedUnit { MPH, KMH }
 enum class ColourMode { DAY, NIGHT }
+enum class Look { CLASSIC, PHOTO }
+enum class Season { AUTO, EVERYDAY, SUMMER }
 
 /** Settings that are remembered between trips. Stored on the tablet only. */
 class Prefs(context: Context) {
@@ -33,6 +35,23 @@ class Prefs(context: Context) {
         private set
     var workAddress by mutableStateOf(sp.getString("workAddress", "") ?: "")
         private set
+    var look by mutableStateOf(enumOr(sp.getString("look", null), Look.CLASSIC))
+        private set
+    var season by mutableStateOf(enumOr(sp.getString("season", null), Season.AUTO))
+        private set
+    var startupAnimation by mutableStateOf(sp.getBoolean("startupAnimation", true))
+        private set
+    /** Bumped when the car photos change, so screens reload them. */
+    var carPhotosVersion by mutableStateOf(sp.getInt("carPhotosVersion", 0))
+        private set
+    fun changeLook(v: Look) { look = v; sp.edit().putString("look", v.name).apply() }
+    fun changeSeason(v: Season) { season = v; sp.edit().putString("season", v.name).apply() }
+    fun changeStartupAnimation(v: Boolean) { startupAnimation = v; sp.edit().putBoolean("startupAnimation", v).apply() }
+    fun carPhotosChanged() { carPhotosVersion += 1; sp.edit().putInt("carPhotosVersion", carPhotosVersion).apply() }
+    /** When the screen was last left, to decide whether the start-up animation plays again. */
+    var lastLeftAt: Long
+        get() = sp.getLong("lastLeftAt", 0L)
+        set(v) { sp.edit().putLong("lastLeftAt", v).apply() }
     var overlayAsked: Boolean
         get() = sp.getBoolean("overlayAsked", false)
         set(v) { sp.edit().putBoolean("overlayAsked", v).apply() }

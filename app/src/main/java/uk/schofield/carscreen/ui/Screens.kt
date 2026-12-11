@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import uk.schofield.carscreen.ColourMode
 import uk.schofield.carscreen.GaugeStyle
 import uk.schofield.carscreen.Layout
+import uk.schofield.carscreen.Look
+import uk.schofield.carscreen.Season
 import uk.schofield.carscreen.Prefs
 import uk.schofield.carscreen.SpeedUnit
 import uk.schofield.carscreen.drive.RoadState
@@ -129,10 +132,17 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit
 // ---------------- Driving screen ----------------
 
 @Composable
-fun DrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, onGo: (String) -> Unit, onSettings: () -> Unit) {
+fun DrivingScreen(
+    prefs: Prefs,
+    dash: DashState,
+    road: RoadState,
+    onGo: (String) -> Unit,
+    onSettings: () -> Unit,
+    onHome: (() -> Unit)? = null,
+) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth < 900.dp) CompactDrivingScreen(prefs, dash, road, onSettings)
-        else FullDrivingScreen(prefs, dash, road, onGo, onSettings)
+        else FullDrivingScreen(prefs, dash, road, onGo, onSettings, onHome)
     }
 }
 
@@ -261,7 +271,14 @@ fun NavigatingScreen(
 }
 
 @Composable
-private fun FullDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, onGo: (String) -> Unit, onSettings: () -> Unit) {
+private fun FullDrivingScreen(
+    prefs: Prefs,
+    dash: DashState,
+    road: RoadState,
+    onGo: (String) -> Unit,
+    onSettings: () -> Unit,
+    onHome: (() -> Unit)?,
+) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
     val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
@@ -289,6 +306,7 @@ private fun FullDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState, on
                     "Gauges" to (prefs.layout == Layout.GAUGES_ONLY),
                 )
             ) { prefs.changeLayout(Layout.entries[it]) }
+            if (onHome != null) ActionButton("Home", primary = true, onClick = onHome)
             ActionButton("Settings", onClick = onSettings)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
@@ -395,17 +413,56 @@ fun SettingsScreen(
     onBluetoothSettings: () -> Unit,
     overlayAllowed: Boolean,
     onOverlaySettings: () -> Unit,
+    customCarPhotos: Boolean = false,
+    onPickCarPhoto: (String) -> Unit = {},
+    onStandardCarPhotos: () -> Unit = {},
 ) {
     val p = LocalPalette.current
-    Column(Modifier.fillMaxSize().background(p.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(
+        Modifier.fillMaxSize().background(p.bg)
+            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Settings", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             ActionButton("Back to driving", primary = true, onClick = onBack)
         }
-        SettingRow("Colours", "Day is orange to match the dash. Night switches automatically in a later stage.") {
+        SettingRow("Look", if (prefs.look == Look.PHOTO) "Photo: the Kingston riverside with frosted panels and the icon bar." else "Classic: orange to match the dash.") {
+            Segmented(
+                listOf("Classic" to (prefs.look == Look.CLASSIC), "Photo" to (prefs.look == Look.PHOTO))
+            ) { prefs.changeLook(if (it == 0) Look.CLASSIC else Look.PHOTO) }
+        }
+        SettingRow("Day and night", "Night uses darker colours (or the evening picture in the Photo look). Switches automatically in a later stage.") {
             Segmented(
                 listOf("Day" to (prefs.colourMode == ColourMode.DAY), "Night" to (prefs.colourMode == ColourMode.NIGHT))
             ) { prefs.changeColourMode(if (it == 0) ColourMode.DAY else ColourMode.NIGHT) }
+        }
+        if (prefs.look == Look.PHOTO) {
+            SettingRow("Photo theme", "Auto uses Summer from June to August and Everyday the rest of the year.") {
+                Segmented(
+                    listOf(
+                        "Auto" to (prefs.season == Season.AUTO),
+                        "Everyday" to (prefs.season == Season.EVERYDAY),
+                        "Summer" to (prefs.season == Season.SUMMER),
+                    )
+                ) { prefs.changeSeason(Season.entries[it]) }
+            }
+            SettingRow("Start-up animation", "The sunset clip when Car Screen starts, or after the car has been off for 30 minutes. Tap to skip.") {
+                Segmented(
+                    listOf("On" to prefs.startupAnimation, "Off" to !prefs.startupAnimation)
+                ) { prefs.changeStartupAnimation(it == 0) }
+            }
+        }
+        SettingRow(
+            "Car photos",
+            if (customCarPhotos) "Using your own photos on the Car Check screen." else "Using the standard photos. Add your own front and rear photos (with your number plate) here; they stay on this tablet.",
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton("Front photo") { onPickCarPhoto("front") }
+                ActionButton("Rear photo") { onPickCarPhoto("rear") }
+                if (customCarPhotos) ActionButton("Use standard", onClick = onStandardCarPhotos)
+            }
         }
         SettingRow(
             "OBD plug",
@@ -435,7 +492,11 @@ fun SettingsScreen(
         SettingRow("Bluetooth", "Turn Bluetooth on if the plug status says it's off.") {
             ActionButton("Bluetooth settings", onClick = onBluetoothSettings)
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Background photos based on \"River Thames, looking south from Kingston Bridge\" by Paul Gillett (Geograph), CC BY-SA 2.0, changed (sky, light and season).",
+            color = p.muted, fontSize = 13.sp,
+        )
         Text("Car Screen version $version", color = p.muted, fontSize = 13.sp)
     }
 }

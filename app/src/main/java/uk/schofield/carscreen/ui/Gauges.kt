@@ -160,7 +160,7 @@ fun FuelBar(fuelPct: Double?, modifier: Modifier = Modifier) {
 
 /** Digital gauges: very large speed, revs as a segmented bar, fuel as a percentage. */
 @Composable
-fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?, modifier: Modifier = Modifier) {
+fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?, modifier: Modifier = Modifier, boostBar: Double? = null) {
     val p = LocalPalette.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(
@@ -191,6 +191,7 @@ fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?
                 Text("Revs", color = p.muted, fontSize = 18.sp)
                 Text(rpm?.let { "%,d".format(it.toInt()) + " rpm" } ?: "–", color = p.text, fontSize = 48.sp, fontWeight = FontWeight.Bold)
                 RevSegments(rpm)
+                if (boostBar != null) Text("Boost %.1f bar".format(boostBar), color = p.muted, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             }
             Column(
                 Modifier

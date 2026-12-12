@@ -39,6 +39,11 @@ data class LiveData(
     val rpm: Double? = null,
     val speedKmh: Double? = null,
     val fuelPct: Double? = null,
+    val coolantC: Double? = null,
+    val outsideC: Double? = null,
+    val volts: Double? = null,
+    /** Turbo boost above outside air pressure, in bar (0 when not boosting). */
+    val boostBar: Double? = null,
 )
 
 data class ScanLine(val pid: Int, val name: String, val value: String, val raw: String)
@@ -327,15 +332,31 @@ class ObdManager(private val context: Context) {
     private suspend fun pollLoop() {
         var n = 0
         var failures = 0
+        var baro: Double? = null
         while (scope.isActive && gatt != null) {
             if (pausePolling) { delay(200); continue }
             val rpm = readPid(Pids.RPM)
             val speed = readPid(Pids.SPEED)
             // Fuel changes slowly: read it every 10th pass once we have it, but every pass
             // until the first good reading, and never blank a good reading after one missed answer.
-            var fuel = _live.value.fuelPct
+            val prev = _live.value
+            var fuel = prev.fuelPct
+            var coolant = prev.coolantC
+            var outside = prev.outsideC
+            var volts = prev.volts
+            var boost = prev.boostBar
             if (Pids.FUEL_LEVEL in supportedPids && (fuel == null || n % 10 == 0)) {
                 readPid(Pids.FUEL_LEVEL)?.let { fuel = it }
+            }
+            // Boost changes quickly, so read it often; the rest change slowly.
+            if (Pids.MAP in supportedPids && n % 2 == 0) {
+                if (baro == null || n % 60 == 0) baro = if (Pids.BARO in supportedPids) readPid(Pids.BARO) ?: baro else 101.3
+                readPid(Pids.MAP)?.let { map -> boost = ((map - (baro ?: 101.3)) / 100.0).coerceAtLeast(0.0) }
+            }
+            if (n % 15 == 5) {
+                if (Pids.COOLANT in supportedPids) coolant = readPid(Pids.COOLANT) ?: coolant
+                if (Pids.OUTSIDE in supportedPids) outside = readPid(Pids.OUTSIDE) ?: outside
+                if (Pids.VOLTS in supportedPids) volts = readPid(Pids.VOLTS) ?: volts
             }
             if (rpm == null && speed == null) {
                 failures++
@@ -345,7 +366,10 @@ class ObdManager(private val context: Context) {
                     return
                 }
             } else failures = 0
-            _live.value = LiveData(rpm = rpm ?: _live.value.rpm, speedKmh = speed ?: _live.value.speedKmh, fuelPct = fuel)
+            _live.value = LiveData(
+                rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
+                coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,
+            )
             n++
         }
     }

@@ -46,6 +46,8 @@ class Prefs(context: Context) {
         private set
     fun changeLook(v: Look) { look = v; sp.edit().putString("look", v.name).apply() }
     fun changeSeason(v: Season) { season = v; sp.edit().putString("season", v.name).apply() }
+    var movingBackground by mutableStateOf(sp.getBoolean("movingBackground", true))
+    fun changeMovingBackground(v: Boolean) { movingBackground = v; sp.edit().putBoolean("movingBackground", v).apply() }
     fun changeStartupAnimation(v: Boolean) { startupAnimation = v; sp.edit().putBoolean("startupAnimation", v).apply() }
     fun carPhotosChanged() { carPhotosVersion += 1; sp.edit().putInt("carPhotosVersion", carPhotosVersion).apply() }
     /** When the screen was last left, to decide whether the start-up animation plays again. */

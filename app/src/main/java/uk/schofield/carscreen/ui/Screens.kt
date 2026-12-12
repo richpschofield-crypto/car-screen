@@ -55,7 +55,66 @@ data class DashState(
     val speedKmh: Double?,
     val speedFromGps: Boolean,
     val fuelPct: Double?,
+    val coolantC: Double? = null,
+    val outsideC: Double? = null,
+    val volts: Double? = null,
+    val boostBar: Double? = null,
 )
+
+/** Short warnings worked out from the car's readings. Empty when all is well. */
+fun carAlerts(dash: DashState): List<String> {
+    if (dash.status != PlugStatus.CONNECTED) return emptyList()
+    val out = mutableListOf<String>()
+    val running = (dash.rpm ?: 0.0) > 500
+    dash.volts?.let { v ->
+        if (running && v < 12.6) out += "Battery not charging · %.1f V".format(v)
+        else if (v > 15.3) out += "Charging voltage high · %.1f V".format(v)
+    }
+    dash.outsideC?.let { t -> if (t <= 3.0) out += "Ice risk · ${Math.round(t)}°C outside" }
+    dash.coolantC?.let { c -> if (running && c < 60.0) out += "Engine warming up · ${Math.round(c)}°C · go easy" }
+    return out
+}
+
+/** The car warnings as amber pills; draws nothing when there are none. Battery warnings show in red. */
+@Composable
+fun CarAlertStrip(dash: DashState, modifier: Modifier = Modifier) {
+    val alerts = carAlerts(dash)
+    if (alerts.isEmpty()) return
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        alerts.forEach { a ->
+            val serious = a.startsWith("Battery") || a.startsWith("Charging")
+            Box(
+                Modifier
+                    .background(if (serious) Color(0xFFE5332A) else Color(0xFFFFB020), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(a, color = if (serious) Color.White else Color(0xFF1A0A04), fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Turbo boost as a bar, 0 to 2 bar, in the same style as the fuel bar. */
+@Composable
+fun BoostBar(boostBar: Double?, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Column(
+        modifier
+            .background(p.panel, RoundedCornerShape(16.dp))
+            .border(1.dp, p.border, RoundedCornerShape(16.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Boost", color = p.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(boostBar?.let { "%.1f bar".format(it) } ?: "–", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.fillMaxWidth().height(16.dp).background(p.border, RoundedCornerShape(8.dp))) {
+            val frac = ((boostBar ?: 0.0) / 2.0).toFloat().coerceIn(0f, 1f)
+            if (frac > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(p.accentBg, RoundedCornerShape(8.dp)))
+        }
+    }
+}
 
 // ---------------- Building blocks ----------------
 
@@ -175,7 +234,7 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
                 SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1.2f))
                 RevDial(dash.rpm, Modifier.weight(1f))
             } else {
-                DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth())
+                DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth(), boostBar = dash.boostBar)
             }
             Row(
                 Modifier.fillMaxWidth(),
@@ -187,6 +246,7 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
                 Spacer(Modifier.weight(1f))
                 if (prefs.gaugeStyle == GaugeStyle.CLASSIC) FuelBar(dash.fuelPct, Modifier.width(180.dp))
             }
+            CarAlertStrip(dash)
         }
     }
 }
@@ -229,6 +289,7 @@ fun NavigatingScreen(
             ActionButton(if (nav.status == NavStatus.ARRIVED) "Done" else "End route", primary = true, onClick = onEnd)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+        CarAlertStrip(dash, Modifier.padding(start = 16.dp, top = 12.dp))
         Row(
             Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -262,7 +323,7 @@ fun NavigatingScreen(
                     SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1.1f))
                     RevDial(dash.rpm, Modifier.weight(1f))
                 } else {
-                    DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth())
+                    DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth(), boostBar = dash.boostBar)
                 }
             }
         }
@@ -310,6 +371,7 @@ private fun FullDrivingScreen(
             ActionButton("Settings", onClick = onSettings)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+        CarAlertStrip(dash, Modifier.padding(start = 16.dp, top = 12.dp))
 
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
             when (prefs.layout) {
@@ -324,9 +386,12 @@ private fun FullDrivingScreen(
                                 RevDial(dash.rpm, Modifier.weight(1f))
                                 SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
                             }
-                            FuelBar(dash.fuelPct, Modifier.fillMaxWidth())
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                FuelBar(dash.fuelPct, Modifier.weight(1f))
+                                BoostBar(dash.boostBar, Modifier.weight(1f))
+                            }
                         } else {
-                            DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize())
+                            DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize(), boostBar = dash.boostBar)
                         }
                     }
                 }
@@ -334,11 +399,14 @@ private fun FullDrivingScreen(
                     if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                             RevDial(dash.rpm, Modifier.weight(1f))
-                            FuelBar(dash.fuelPct, Modifier.width(220.dp))
+                            Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                FuelBar(dash.fuelPct, Modifier.fillMaxWidth())
+                                BoostBar(dash.boostBar, Modifier.fillMaxWidth())
+                            }
                             SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
                         }
                     } else {
-                        DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize())
+                        DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize(), boostBar = dash.boostBar)
                     }
                 }
             }
@@ -452,7 +520,12 @@ fun SettingsScreen(
                     )
                 ) { prefs.changeSeason(Season.entries[it]) }
             }
-            SettingRow("Start-up animation", "The sunset clip when Car Screen starts, or after the car has been off for 30 minutes. Tap to skip.") {
+            SettingRow("Moving background", "The riverside gently moves behind the panels. It stays still while navigating so the map stays smooth.") {
+                Segmented(
+                    listOf("On" to prefs.movingBackground, "Off" to !prefs.movingBackground)
+                ) { prefs.changeMovingBackground(it == 0) }
+            }
+            SettingRow("Start-up animation", "Plays when Car Screen starts, or after the car has been off for 30 minutes: the sunset clip by day, the night clip after dark, and the summer clip in June to August. Tap to skip.") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ActionButton("Play now", onClick = onPlayStartup)
                     Segmented(

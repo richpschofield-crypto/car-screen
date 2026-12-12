@@ -17,6 +17,11 @@ object Pids {
      * rather than plain kPa. The Astra reports 300 kPa.
      */
     @Volatile var mapMaxKpa: Int? = null
+    const val COOLANT = 0x05
+    const val MAP = 0x0B
+    const val BARO = 0x33
+    const val VOLTS = 0x42
+    const val OUTSIDE = 0x46
 
     private fun a(b: IntArray) = b.getOrNull(0)?.toDouble()
     private fun ab(b: IntArray): Double? {

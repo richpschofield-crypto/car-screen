@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.VideoView
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -104,7 +110,7 @@ private val Sub = Color(0xFFF1E4DA)
 private val Amber = Color(0xFFFFB020)
 
 /** Which picture the photo look uses right now, plus its pre-blurred copy for the frosted panels. */
-data class PhotoBackground(val image: Int, val blurred: Int, val label: String)
+data class PhotoBackground(val image: Int, val blurred: Int, val label: String, val loop: Int)
 
 fun isSummer(prefs: Prefs): Boolean = when (prefs.season) {
     Season.SUMMER -> true
@@ -115,11 +121,11 @@ fun isSummer(prefs: Prefs): Boolean = when (prefs.season) {
 fun photoBackground(prefs: Prefs): PhotoBackground {
     val night = prefs.colourMode == ColourMode.NIGHT
     return if (isSummer(prefs)) {
-        if (night) PhotoBackground(R.drawable.bg_summer_evening, R.drawable.bg_summer_evening_blur, "Summer · Evening")
-        else PhotoBackground(R.drawable.bg_summer_day, R.drawable.bg_summer_day_blur, "Summer · Day")
+        if (night) PhotoBackground(R.drawable.bg_summer_evening, R.drawable.bg_summer_evening_blur, "Summer · Evening", R.raw.loop_summer_evening)
+        else PhotoBackground(R.drawable.bg_summer_day, R.drawable.bg_summer_day_blur, "Summer · Day", R.raw.loop_summer_day)
     } else {
-        if (night) PhotoBackground(R.drawable.bg_everyday_night, R.drawable.bg_everyday_night_blur, "Everyday · Night")
-        else PhotoBackground(R.drawable.bg_everyday_day, R.drawable.bg_everyday_day_blur, "Everyday · Day")
+        if (night) PhotoBackground(R.drawable.bg_everyday_night, R.drawable.bg_everyday_night_blur, "Everyday · Night", R.raw.loop_everyday_night)
+        else PhotoBackground(R.drawable.bg_everyday_day, R.drawable.bg_everyday_day_blur, "Everyday · Day", R.raw.loop_everyday_day)
     }
 }
 
@@ -172,13 +178,17 @@ fun GlassPanel(modifier: Modifier = Modifier, corner: Int = 24, content: @Compos
 
 /** The full-screen photo with the glass source set up for everything drawn on it. */
 @Composable
-fun PhotoBackdrop(prefs: Prefs, dim: Float, content: @Composable () -> Unit) {
+fun PhotoBackdrop(prefs: Prefs, dim: Float, moving: Boolean = true, content: @Composable () -> Unit) {
     val bg = photoBackground(prefs)
     val image = ImageBitmap.imageResource(bg.image)
     val blurred = ImageBitmap.imageResource(bg.blurred)
     var screen by remember { mutableStateOf(IntSize.Zero) }
     Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { screen = it }) {
         Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        // The moving version sits over the still picture; until its first frame is ready the still shows through.
+        if (moving && prefs.movingBackground) {
+            key(bg.loop) { LoopingVideo(bg.loop, Modifier.fillMaxSize()) }
+        }
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -193,6 +203,90 @@ fun PhotoBackdrop(prefs: Prefs, dim: Float, content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+/**
+ * Plays a short clip on repeat with no sound, cropped to fill like the still picture.
+ * Uses a TextureView so the panels can be drawn over it. Pauses when the app is in the background.
+ */
+@Composable
+fun LoopingVideo(resId: Int, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val holder = remember { LoopHolder(context.applicationContext, resId) }
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> holder.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> holder.resume()
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs); holder.release() }
+    }
+    AndroidView(factory = { ctx -> TextureView(ctx).also { holder.attach(it) } }, modifier = modifier)
+}
+
+class LoopHolder(private val context: Context, private val resId: Int) : TextureView.SurfaceTextureListener {
+    private var player: MediaPlayer? = null
+    private var surface: Surface? = null
+    private var view: TextureView? = null
+    private var videoW = 0
+    private var videoH = 0
+
+    fun attach(v: TextureView) {
+        view = v
+        v.isOpaque = false
+        v.surfaceTextureListener = this
+        v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
+        if (v.isAvailable) v.surfaceTexture?.let { onSurfaceTextureAvailable(it, v.width, v.height) }
+    }
+
+    override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        release()
+        val mp = MediaPlayer()
+        try {
+            context.resources.openRawResourceFd(resId).use { afd -> mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length) }
+            val s = Surface(st)
+            surface = s
+            mp.setSurface(s)
+            mp.isLooping = true
+            mp.setVolume(0f, 0f)
+            mp.setOnVideoSizeChangedListener { _, w, h -> videoW = w; videoH = h; fit() }
+            mp.setOnPreparedListener { it.start() }
+            mp.setOnErrorListener { _, _, _ -> true }
+            mp.prepareAsync()
+            player = mp
+        } catch (e: Exception) {
+            try { mp.release() } catch (_: Exception) {}
+        }
+    }
+
+    /** Crop to fill, the same as the still picture. */
+    private fun fit() {
+        val v = view ?: return
+        val vw = v.width.toFloat(); val vh = v.height.toFloat()
+        if (vw <= 0f || vh <= 0f || videoW <= 0 || videoH <= 0) return
+        val s = max(vw / videoW, vh / videoH)
+        val m = android.graphics.Matrix()
+        m.setScale(videoW * s / vw, videoH * s / vh, vw / 2f, vh / 2f)
+        v.setTransform(m)
+    }
+
+    fun pause() { try { player?.takeIf { it.isPlaying }?.pause() } catch (_: Exception) {} }
+    fun resume() { try { player?.start() } catch (_: Exception) {} }
+
+    fun release() {
+        try { player?.release() } catch (_: Exception) {}
+        player = null
+        surface?.release()
+        surface = null
+    }
+
+    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = fit()
+    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { release(); return true }
+    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
 }
 
 // ---------------- Photo home screen ----------------
@@ -264,6 +358,7 @@ fun PhotoHomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    CarAlertStrip(dash)
                     Text("$greeting, Richard", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold)
                     val homeSet = prefs.homeAddress.isNotBlank()
                     GlassPanel(Modifier.clickable { if (homeSet) onGoHome() else onSetHome() }, corner = 999) {
@@ -297,6 +392,11 @@ fun PhotoHomeScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("FUEL", color = Sub, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Text(dash.fuelPct?.let { "${Math.round(it)}%" } ?: "–", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                                if (dash.boostBar != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("BOOST", color = Sub, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("%.1f bar".format(dash.boostBar), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -558,8 +658,25 @@ fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit) {
                             dash.fuelPct?.let { "${Math.round(it)}%" } ?: "–",
                             if (dash.fuelPct != null) "From the car" else "Not reported yet",
                         )
+                        val green = Color(0xFF6BE38A); val grey = Color(0x80FFFFFF); val red = Color(0xFFFF6A5A)
+                        CheckRow(
+                            when { dash.coolantC == null -> grey; dash.coolantC < 60 -> Amber; else -> green }, "Coolant",
+                            dash.coolantC?.let { "${Math.round(it)}°C" } ?: "–",
+                            when { dash.coolantC == null -> "Not reported yet"; dash.coolantC < 60 -> "Warming up, go easy"; else -> "Warm" },
+                        )
+                        CheckRow(
+                            when { dash.volts == null -> grey; carAlerts(dash).any { it.startsWith("Battery") || it.startsWith("Charging") } -> red; else -> green }, "Battery",
+                            dash.volts?.let { "%.1f V".format(it) } ?: "–",
+                            when { dash.volts == null -> "Not reported yet"; carAlerts(dash).any { it.startsWith("Battery") || it.startsWith("Charging") } -> "Check the charging"; else -> "Charging normally" },
+                        )
+                        CheckRow(
+                            when { dash.outsideC == null -> grey; dash.outsideC <= 3 -> Amber; else -> green }, "Outside",
+                            dash.outsideC?.let { "${Math.round(it)}°C" } ?: "–",
+                            when { dash.outsideC == null -> "Not reported yet"; dash.outsideC <= 3 -> "Ice risk"; else -> "From the car's sensor" },
+                        )
+                        CheckRow(if (dash.boostBar != null) green else grey, "Boost", dash.boostBar?.let { "%.1f bar".format(it) } ?: "–", "Turbo, above outside air pressure")
                         Spacer(Modifier.weight(1f))
-                        Text("Coolant, battery, warnings, MOT and service arrive in later stages.", color = Sub, fontSize = 14.sp)
+                        Text("MOT, tax and service reminders arrive in a later stage.", color = Sub, fontSize = 14.sp)
                     }
                 }
             }
@@ -585,14 +702,21 @@ private fun CheckRow(dot: Color, title: String, value: String, sub: String) {
 
 // ---------------- Start-up animation ----------------
 
-/** Plays the 6-second sunset clip full screen. A tap skips it. */
+/** Which start-up clip suits now: night after dark, summer in June to August, otherwise the sunset clip. */
+fun startupClip(prefs: Prefs): Int = when {
+    prefs.colourMode == ColourMode.NIGHT -> R.raw.startup_night
+    isSummer(prefs) -> R.raw.startup_summer
+    else -> R.raw.startup
+}
+
+/** Plays a 6-second start-up clip full screen. A tap skips it. */
 @Composable
-fun StartupAnimation(onDone: () -> Unit) {
+fun StartupAnimation(clip: Int = R.raw.startup, onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 VideoView(ctx).apply {
-                    setVideoURI(Uri.parse("android.resource://${ctx.packageName}/${R.raw.startup}"))
+                    setVideoURI(Uri.parse("android.resource://${ctx.packageName}/$clip"))
                     setOnPreparedListener { mp -> mp.setVolume(0f, 0f); start() }
                     setOnCompletionListener { onDone() }
                     setOnErrorListener { _, _, _ -> onDone(); true }

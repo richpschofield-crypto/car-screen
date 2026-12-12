@@ -209,6 +209,10 @@ class MainActivity : ComponentActivity() {
                 speedKmh = obdSpeed ?: gpsKmh,
                 speedFromGps = obdSpeed == null,
                 fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
+                coolantC = if (status == PlugStatus.CONNECTED) live.coolantC else null,
+                outsideC = if (status == PlugStatus.CONNECTED) live.outsideC else null,
+                volts = if (status == PlugStatus.CONNECTED) live.volts else null,
+                boostBar = if (status == PlugStatus.CONNECTED) live.boostBar else null,
             )
         }
 
@@ -224,17 +228,9 @@ class MainActivity : ComponentActivity() {
             if (!permitted) {
                 PermissionScreen { launcher.launch(neededPermissions) }
             } else if (navTarget != null && (page == Page.DRIVING || page == Page.HOME)) {
-                val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
-                MaybePhoto(photo) { NavigatingScreen(
+                MaybePhoto(photo, moving = false) { NavigatingScreen(
                     prefs = prefs,
-                    dash = DashState(
-                        time = now,
-                        status = status,
-                        rpm = if (status == PlugStatus.CONNECTED) live.rpm else null,
-                        speedKmh = obdSpeed ?: gpsKmh,
-                        speedFromGps = obdSpeed == null,
-                        fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
-                    ),
+                    dash = dash,
                     nav = navState,
                     onEnd = { GoogleNav.stop(); navTarget = null },
                     onRetry = { navTarget?.let { startInAppNav(it) } },
@@ -267,17 +263,9 @@ class MainActivity : ComponentActivity() {
             } else MaybePhoto(photo) { when (page) {
                 Page.HOME, Page.CAR_CHECK -> {}
                 Page.DRIVING -> {
-                    val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
                     DrivingScreen(
                         prefs = prefs,
-                        dash = DashState(
-                            time = now,
-                            status = status,
-                            rpm = if (status == PlugStatus.CONNECTED) live.rpm else null,
-                            speedKmh = obdSpeed ?: gpsKmh,
-                            speedFromGps = obdSpeed == null,
-                            fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
-                        ),
+                        dash = dash,
                         road = road,
                         onGo = { navigateTo(it) },
                         onSettings = { page = Page.SETTINGS },
@@ -331,15 +319,15 @@ class MainActivity : ComponentActivity() {
             } }
 
             if (startupPending && permitted && photo) {
-                StartupAnimation(onDone = { startupPending = false })
+                StartupAnimation(clip = uk.schofield.carscreen.ui.startupClip(prefs), onDone = { startupPending = false })
             }
         }
     }
 
     /** Draws the photo background behind a screen in the photo look; does nothing in the classic look. */
     @Composable
-    private fun MaybePhoto(photo: Boolean, content: @Composable () -> Unit) {
-        if (photo) PhotoBackdrop(prefs, dim = 0.35f, content = content) else content()
+    private fun MaybePhoto(photo: Boolean, moving: Boolean = true, content: @Composable () -> Unit) {
+        if (photo) PhotoBackdrop(prefs, dim = 0.35f, moving = moving, content = content) else content()
     }
 
     /** Shown instead of the normal screens straight after a crash, so the report can always be sent. */

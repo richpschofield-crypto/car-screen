@@ -20,6 +20,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -152,6 +158,25 @@ class MainActivity : ComponentActivity() {
         if (page == Page.HOME && !photo) page = Page.DRIVING
         val mainPage = if (photo) Page.HOME else Page.DRIVING
         var problemReport by remember { mutableStateOf(Crash.report()) }
+        var safeStart by remember { mutableStateOf(Crash.needsSafeStart()) }
+        if (safeStart) {
+            SafeStartScreen(
+                report = problemReport ?: "",
+                onShare = { shareProblem() },
+                onClassic = {
+                    prefs.changeLook(Look.CLASSIC)
+                    Crash.safeStartDone = true
+                    startupPending = false
+                    safeStart = false
+                },
+                onContinue = {
+                    Crash.safeStartDone = true
+                    startupPending = false
+                    safeStart = false
+                },
+            )
+            return
+        }
         val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             val which = pickingCarPhoto
             if (uri != null && which != null) saveCarPhoto(which, uri)
@@ -314,6 +339,34 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MaybePhoto(photo: Boolean, content: @Composable () -> Unit) {
         if (photo) PhotoBackdrop(prefs, dim = 0.35f, content = content) else content()
+    }
+
+    /** Shown instead of the normal screens straight after a crash, so the report can always be sent. */
+    @Composable
+    private fun SafeStartScreen(report: String, onShare: () -> Unit, onClassic: () -> Unit, onContinue: () -> Unit) {
+        androidx.compose.foundation.layout.Column(
+            androidx.compose.ui.Modifier.fillMaxSize()
+                .background(androidx.compose.ui.graphics.Color(0xFF1A0A04))
+                .padding(32.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+        ) {
+            androidx.compose.material3.Text("Car Screen closed because of a problem", color = androidx.compose.ui.graphics.Color.White, fontSize = 30.sp)
+            androidx.compose.material3.Text(
+                "Please tap Share and send the report to yourself by Gmail, so it can be fixed. Then pick how to carry on.",
+                color = androidx.compose.ui.graphics.Color(0xFFF1E4DA), fontSize = 18.sp,
+            )
+            androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                uk.schofield.carscreen.ui.ActionButton("Share report", primary = true, onClick = onShare)
+                uk.schofield.carscreen.ui.ActionButton("Carry on in Classic look", onClick = onClassic)
+                uk.schofield.carscreen.ui.ActionButton("Try again as before", onClick = onContinue)
+            }
+            androidx.compose.material3.Text(
+                report.take(4000),
+                color = androidx.compose.ui.graphics.Color(0xB3FFFFFF), fontSize = 12.sp,
+                modifier = androidx.compose.ui.Modifier.weight(1f)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            )
+        }
     }
 
     private fun shareProblem() {

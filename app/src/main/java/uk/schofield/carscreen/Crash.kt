@@ -42,6 +42,12 @@ object Crash {
     /** Set when "Try map again" is tapped. */
     var mapRetried by mutableStateOf(false)
 
+    /** A crash in the last 10 minutes that hasn't been dealt with yet: open the safe start screen. */
+    fun needsSafeStart(): Boolean = ::file.isInitialized && file.exists() && !safeStartDone &&
+        System.currentTimeMillis() - file.lastModified() < 10 * 60_000L
+
+    var safeStartDone = false
+
     fun report(): String? = if (::file.isInitialized && file.exists()) file.readText() else null
 
     fun clear() { if (::file.isInitialized) file.delete() }

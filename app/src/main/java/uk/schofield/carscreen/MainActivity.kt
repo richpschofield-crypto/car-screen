@@ -225,7 +225,7 @@ class MainActivity : ComponentActivity() {
                 PermissionScreen { launcher.launch(neededPermissions) }
             } else if (navTarget != null && (page == Page.DRIVING || page == Page.HOME)) {
                 val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
-                NavigatingScreen(
+                MaybePhoto(photo) { NavigatingScreen(
                     prefs = prefs,
                     dash = DashState(
                         time = now,
@@ -239,7 +239,7 @@ class MainActivity : ComponentActivity() {
                     onEnd = { GoogleNav.stop(); navTarget = null },
                     onRetry = { navTarget?.let { startInAppNav(it) } },
                     onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; launchNavigation(it) } },
-                )
+                ) }
             } else if (page == Page.HOME) {
                 PhotoHomeScreen(
                     prefs = prefs,

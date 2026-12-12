@@ -291,6 +291,7 @@ class ObdManager(private val context: Context) {
                 main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
                 return@launch
             }
+            readMapScale()
             _status.value = PlugStatus.CONNECTED
             pollLoop()
         }
@@ -313,6 +314,14 @@ class ObdManager(private val context: Context) {
             reply = send("01%02X".format(Locale.UK, base), 3000)
         }
         return result
+    }
+
+    /** Reading 014F says how to scale the manifold pressure reading. */
+    private suspend fun readMapScale() {
+        if (Pids.MAP_SCALE !in supportedPids) { Pids.mapMaxKpa = null; return }
+        val bytes = send("014F", 3000)?.let { bytesFor(it, Pids.MAP_SCALE) } ?: return
+        val d = bytes.getOrNull(3) ?: return
+        Pids.mapMaxKpa = if (d > 0) d * 10 else null
     }
 
     private suspend fun pollLoop() {
@@ -346,15 +355,42 @@ class ObdManager(private val context: Context) {
     private fun clean(s: String) = s.uppercase(Locale.UK).replace("SEARCHING...", "")
         .replace(" ", "").replace("\n", "\r")
 
-    /** The data bytes after "41xx" in a reply, from the first line that has them. */
+    private val frameLine = Regex("^[0-9A-F]:")
+    private val lengthLine = Regex("^[0-9A-F]{3}$")
+
+    private fun hexToBytes(hex: String): IntArray {
+        val h = hex.filter { it.isDigit() || it in 'A'..'F' }
+        return IntArray(h.length / 2) { k -> h.substring(k * 2, k * 2 + 2).toInt(16) }
+    }
+
+    /**
+     * The data bytes after "41xx" in a reply. Long answers (such as 017F) come back
+     * from a CAN car in several numbered lines: a length line ("011"), then "0:", "1:", "2:"...
+     * Those are joined back together first.
+     */
     private fun bytesFor(reply: String, pid: Int): IntArray? {
         val marker = "41%02X".format(Locale.UK, pid)
-        for (line in clean(reply).split('\r')) {
+        val lines = clean(reply).split('\r').map { it.trim() }.filter { it.isNotEmpty() }
+
+        val framed = lines.filter { frameLine.containsMatchIn(it) }
+        if (framed.isNotEmpty()) {
+            val joined = framed.joinToString("") { it.substring(2) }
+            val i = joined.indexOf(marker)
+            if (i >= 0) {
+                var bytes = hexToBytes(joined.substring(i + marker.length))
+                // The length line counts the "41xx" too; anything past it is padding.
+                val total = lines.firstOrNull { lengthLine.matches(it) }?.toInt(16)
+                if (total != null && total - 2 in 1 until bytes.size) bytes = bytes.copyOf(total - 2)
+                if (bytes.isNotEmpty()) return bytes
+            }
+        }
+
+        for (line in lines) {
             val i = line.indexOf(marker)
             if (i < 0) continue
-            val hex = line.substring(i + marker.length).filter { it.isDigit() || it in 'A'..'F' }
-            if (hex.length < 2) continue
-            return IntArray(hex.length / 2) { k -> hex.substring(k * 2, k * 2 + 2).toInt(16) }
+            val bytes = hexToBytes(line.substring(i + marker.length))
+            if (bytes.isEmpty()) continue
+            return bytes
         }
         return null
     }
@@ -377,8 +413,10 @@ class ObdManager(private val context: Context) {
                     val reply = send("01%02X".format(Locale.UK, pid), 3000)
                     val bytes = reply?.let { bytesFor(it, pid) }
                     val raw = bytes?.joinToString(" ") { "%02X".format(Locale.UK, it) } ?: "no answer"
+                    if (pid == Pids.MAP_SCALE) bytes?.getOrNull(3)?.let { if (it > 0) Pids.mapMaxKpa = it * 10 }
                     val info = Pids.table[pid]
-                    val value = if (info != null && bytes != null) {
+                    val text = bytes?.let { Pids.describeValue(pid, it.take(Pids.byteCount(pid)).toIntArray()) }
+                    val value = if (text != null) text else if (info != null && bytes != null) {
                         info.decode(bytes.take(Pids.byteCount(pid)).toIntArray())
                             ?.let { "%.1f %s".format(Locale.UK, it, info.unit).trim() } ?: raw
                     } else raw

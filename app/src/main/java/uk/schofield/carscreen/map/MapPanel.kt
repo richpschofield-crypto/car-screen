@@ -133,8 +133,10 @@ private fun LiveMap(nightMode: Boolean) {
     LaunchedEffect(Unit) {
         try {
             holder.view.getMapAsync { m ->
-                setUp(m) { following = false }
-                map = m
+                mainThread.post {
+                    setUp(m) { following = false }
+                    map = m
+                }
             }
         } catch (_: Exception) {}
     }
@@ -173,19 +175,27 @@ private fun setUp(map: GoogleMap, onStoppedFollowing: () -> Unit) {
         map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(51.410, -0.305), 15f))
         // A drag or pinch by hand stops following until Re-centre is tapped.
         map.setOnCameraMoveStartedListener { reason ->
-            if (reason == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) onStoppedFollowing()
+            if (reason == GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE) mainThread.post { onStoppedFollowing() }
         }
     } catch (_: Exception) {}
 }
+
+private val mainThread = android.os.Handler(android.os.Looper.getMainLooper())
 
 /** Keep the map centred on the car, pointing the way it is driving. */
 @Suppress("DEPRECATION")
 private fun followCar(map: GoogleMap, enabled: Boolean) {
     if (!enabled) { map.setOnMyLocationChangeListener(null); return }
     map.setOnMyLocationChangeListener { loc ->
-        val bearing = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2f) loc.bearing else map.cameraPosition.bearing
-        val pos = CameraPosition.Builder().target(LatLng(loc.latitude, loc.longitude)).zoom(16f).bearing(bearing).build()
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 900, null)
+        // Google's navigation map reports positions from a background thread, but the map
+        // may only be moved from the main thread, so hand the move over to it.
+        mainThread.post {
+            try {
+                val bearing = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2f) loc.bearing else map.cameraPosition.bearing
+                val pos = CameraPosition.Builder().target(LatLng(loc.latitude, loc.longitude)).zoom(16f).bearing(bearing).build()
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 900, null)
+            } catch (_: Exception) {}
+        }
     }
     map.myLocation?.let { loc ->
         map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(loc.latitude, loc.longitude), 16f))

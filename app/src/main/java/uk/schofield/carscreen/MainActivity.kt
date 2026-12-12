@@ -303,6 +303,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onStandardCarPhotos = { clearCarPhotos() },
                     problemReport = problemReport,
+                    onPlayStartup = { page = mainPage; startupPending = true },
                     onShareProblem = { shareProblem() },
                     onClearProblem = { Crash.clear(); problemReport = null },
                 )

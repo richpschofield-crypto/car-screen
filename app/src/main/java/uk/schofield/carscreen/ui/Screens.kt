@@ -417,6 +417,7 @@ fun SettingsScreen(
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
     problemReport: String? = null,
+    onPlayStartup: () -> Unit = {},
     onShareProblem: () -> Unit = {},
     onClearProblem: () -> Unit = {},
 ) {
@@ -452,9 +453,12 @@ fun SettingsScreen(
                 ) { prefs.changeSeason(Season.entries[it]) }
             }
             SettingRow("Start-up animation", "The sunset clip when Car Screen starts, or after the car has been off for 30 minutes. Tap to skip.") {
-                Segmented(
-                    listOf("On" to prefs.startupAnimation, "Off" to !prefs.startupAnimation)
-                ) { prefs.changeStartupAnimation(it == 0) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionButton("Play now", onClick = onPlayStartup)
+                    Segmented(
+                        listOf("On" to prefs.startupAnimation, "Off" to !prefs.startupAnimation)
+                    ) { prefs.changeStartupAnimation(it == 0) }
+                }
             }
         }
         SettingRow(

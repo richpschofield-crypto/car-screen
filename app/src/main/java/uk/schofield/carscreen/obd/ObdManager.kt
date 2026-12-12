@@ -331,8 +331,12 @@ class ObdManager(private val context: Context) {
             if (pausePolling) { delay(200); continue }
             val rpm = readPid(Pids.RPM)
             val speed = readPid(Pids.SPEED)
+            // Fuel changes slowly: read it every 10th pass once we have it, but every pass
+            // until the first good reading, and never blank a good reading after one missed answer.
             var fuel = _live.value.fuelPct
-            if (Pids.FUEL_LEVEL in supportedPids && n % 10 == 0) fuel = readPid(Pids.FUEL_LEVEL)
+            if (Pids.FUEL_LEVEL in supportedPids && (fuel == null || n % 10 == 0)) {
+                readPid(Pids.FUEL_LEVEL)?.let { fuel = it }
+            }
             if (rpm == null && speed == null) {
                 failures++
                 if (failures >= 8) {

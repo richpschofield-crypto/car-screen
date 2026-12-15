@@ -90,6 +90,21 @@ class ObdManager(private val context: Context) {
     private var supportedPids: Set<Int> = emptySet()
     @Volatile private var pausePolling = false
 
+    // A short diary of the plug connection, added to the car scan report.
+    private val log = ArrayDeque<String>()
+    private var connectedAt = 0L
+    private var droppedAt = 0L
+    private fun note(msg: String) {
+        val t = java.text.SimpleDateFormat("HH:mm:ss", Locale.UK).format(java.util.Date())
+        synchronized(log) {
+            log.addLast("$t  $msg")
+            while (log.size > 200) log.removeFirst()
+        }
+    }
+    fun connectionLog(): String = synchronized(log) { log.joinToString("\n") }
+    /** True if the last reply was the plug saying the car isn't answering (engine off). */
+    @Volatile private var lastNoData = false
+
     // ---------------- Finding plugs ----------------
 
     private val scanCallback = object : ScanCallback() {
@@ -185,8 +200,11 @@ class ObdManager(private val context: Context) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 main.removeCallbacks(connectTimeout)
                 _status.value = PlugStatus.STARTING
+                note("Bluetooth connected")
+                try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) } catch (_: Exception) {}
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                note("Bluetooth link lost (code $status)")
                 main.post {
                     if (gatt === g || gatt == null) {
                         closeGatt()
@@ -277,7 +295,20 @@ class ObdManager(private val context: Context) {
         val ok = g.writeCharacteristic(c)
         if (!ok) { delay(100); return null }
         val reply = withTimeoutOrNull(timeoutMs) { w.await() }
-        synchronized(rx) { waiter = null }
+        if (reply == null) {
+            // The plug was slow. Wait for its late answer and throw it away, so the next
+            // question doesn't get this one's answer and the conversation stays in step.
+            val late = CompletableDeferred<String>()
+            synchronized(rx) { waiter = late }
+            withTimeoutOrNull(1500) { late.await() }
+            delay(50)
+            lastNoData = false
+        }
+        synchronized(rx) { waiter = null; rx.setLength(0) }
+        if (reply != null) {
+            val c2 = clean(reply)
+            lastNoData = c2.contains("NODATA") || c2.contains("UNABLETOCONNECT") || c2.contains("CANERROR") || c2.contains("BUSINIT")
+        }
         reply
     }
 
@@ -297,6 +328,9 @@ class ObdManager(private val context: Context) {
                 return@launch
             }
             readMapScale()
+            connectedAt = System.currentTimeMillis()
+            note(if (droppedAt > 0) "Reading the car again after ${(connectedAt - droppedAt) / 1000}s" else "Reading the car")
+            droppedAt = 0
             _status.value = PlugStatus.CONNECTED
             pollLoop()
         }
@@ -332,6 +366,7 @@ class ObdManager(private val context: Context) {
     private suspend fun pollLoop() {
         var n = 0
         var failures = 0
+        var slow = 0
         var baro: Double? = null
         while (scope.isActive && gatt != null) {
             if (pausePolling) { delay(200); continue }
@@ -359,13 +394,32 @@ class ObdManager(private val context: Context) {
                 if (Pids.VOLTS in supportedPids) volts = readPid(Pids.VOLTS) ?: volts
             }
             if (rpm == null && speed == null) {
-                failures++
-                if (failures >= 8) {
-                    // Car switched off: go back to waiting for it.
-                    main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
-                    return
+                if (lastNoData) {
+                    // The plug is answering but the car isn't: engine probably off.
+                    failures++
+                    if (failures >= 8) {
+                        note("Car stopped answering (engine off?) - waiting for it")
+                        droppedAt = System.currentTimeMillis()
+                        main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
+                        return
+                    }
+                } else {
+                    // The plug itself went quiet. Check it's still there before giving up.
+                    slow++
+                    if (slow >= 3) {
+                        note("Plug slow to answer - checking it")
+                        val alive = send("ATI", 2000) ?: send("ATI", 2000)
+                        if (alive == null) {
+                            note("Plug not answering - reconnecting")
+                            droppedAt = System.currentTimeMillis()
+                            main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
+                            return
+                        }
+                        note("Plug fine - carrying on")
+                        slow = 0
+                    }
                 }
-            } else failures = 0
+            } else { failures = 0; slow = 0 }
             _live.value = LiveData(
                 rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
                 coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,

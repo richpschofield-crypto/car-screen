@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity() {
         val dir = File(cacheDir, "scans").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.UK).format(Date())
         val file = File(dir, "car-scan-$stamp.txt")
-        file.writeText(obd.carScanReport())
+        file.writeText(obd.carScanReport() + "\n\nConnection diary\n" + obd.connectionLog())
         val uri = FileProvider.getUriForFile(this, "uk.schofield.carscreen.files", file)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

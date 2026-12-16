@@ -91,17 +91,66 @@ class ObdManager(private val context: Context) {
     @Volatile private var pausePolling = false
 
     // A short diary of the plug connection, added to the car scan report.
-    private val log = ArrayDeque<String>()
+    // The same message repeated back to back is kept as one line with a count, so a long
+    // wait while parked doesn't push the useful driving lines out of the diary.
+    private class LogEntry(val first: String, var last: String, val msg: String, var count: Int = 1)
+    private val log = ArrayDeque<LogEntry>()
     private var connectedAt = 0L
     private var droppedAt = 0L
     private fun note(msg: String) {
         val t = java.text.SimpleDateFormat("HH:mm:ss", Locale.UK).format(java.util.Date())
         synchronized(log) {
-            log.addLast("$t  $msg")
-            while (log.size > 200) log.removeFirst()
+            val prev = log.lastOrNull()
+            if (prev != null && prev.msg == msg) { prev.last = t; prev.count++; return }
+            log.addLast(LogEntry(t, t, msg))
+            while (log.size > 300) log.removeFirst()
         }
     }
-    fun connectionLog(): String = synchronized(log) { log.joinToString("\n") }
+    fun connectionLog(): String = synchronized(log) {
+        log.joinToString("\n") { e ->
+            if (e.count == 1) "${e.first}  ${e.msg}" else "${e.first}-${e.last}  ${e.msg}  (x${e.count})"
+        }
+    }
+
+    // ---------------- Retry timing ----------------
+    // Straight after losing the car mid-drive, try again at once. While parked, try every
+    // ~15 seconds for the first 2 minutes, then every minute, then every 2 minutes after
+    // 10 minutes, so the plug can go to sleep and the tablet battery isn't run down.
+    // Plugging the tablet into the charger (the car starting) skips the wait.
+    private var waitingSince = 0L
+    @Volatile private var quickRetry = false
+
+    private fun retryDelayMs(): Long {
+        if (quickRetry) { quickRetry = false; return 300 }
+        if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
+        val waited = System.currentTimeMillis() - waitingSince
+        return when {
+            waited < 2 * 60_000 -> 5_000
+            waited < 10 * 60_000 -> 60_000
+            else -> 120_000
+        }
+    }
+
+    /** The tablet has just started charging (car switched on): look for the plug now. */
+    fun wakeUp() {
+        main.post {
+            if (targetAddress == null || _status.value == PlugStatus.CONNECTED || _status.value == PlugStatus.STARTING) return@post
+            waitingSince = System.currentTimeMillis()
+            main.removeCallbacks(retryRunnable)
+            note("Tablet charging - looking for the car now")
+            connect()
+        }
+    }
+
+    // What the last question to the plug was, and what came back, for the diary.
+    @Volatile private var lastWhy = ""
+    private fun short(reply: String) = reply.replace("\r", " ").replace("\n", " ").trim().take(40)
+
+    /** The plug's own reading of the car battery (works even when the car isn't answering). */
+    private suspend fun plugVolts(): Double? {
+        val r = send("ATRV", 2000) ?: return null
+        return Regex("""(\d{1,2}\.\d)""").find(r)?.value?.toDoubleOrNull()
+    }
     /** True if the last reply was the plug saying the car isn't answering (engine off). */
     @Volatile private var lastNoData = false
 
@@ -179,7 +228,7 @@ class ObdManager(private val context: Context) {
 
     private fun retryLater() {
         main.removeCallbacks(retryRunnable)
-        if (targetAddress != null) main.postDelayed(retryRunnable, 5_000)
+        if (targetAddress != null) main.postDelayed(retryRunnable, retryDelayMs())
     }
 
     private val retryRunnable = Runnable { connect() }
@@ -204,9 +253,12 @@ class ObdManager(private val context: Context) {
                 try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) } catch (_: Exception) {}
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                note("Bluetooth link lost (code $status)")
+                val wasReading = _status.value == PlugStatus.CONNECTED
+                note(if (wasReading) "Bluetooth link lost while reading (code $status) - trying again at once"
+                     else "Bluetooth link lost (code $status)")
                 main.post {
                     if (gatt === g || gatt == null) {
+                        if (wasReading) { quickRetry = true; droppedAt = System.currentTimeMillis(); waitingSince = droppedAt }
                         closeGatt()
                         if (targetAddress != null) _status.value = PlugStatus.SEARCHING
                         retryLater()
@@ -323,7 +375,13 @@ class ObdManager(private val context: Context) {
             if (first == null || !clean(first).contains("4100")) first = send("0100", 12_000)
             supportedPids = readSupportedPids(first)
             if (supportedPids.isEmpty()) {
-                // Ignition off or engine not running: drop the link and try again shortly.
+                // The plug answered but the car didn't (ignition off). Say so in the diary,
+                // hang up so the plug can sleep, and try again later (sooner if the tablet
+                // starts charging).
+                val v = plugVolts()
+                val vText = v?.let { "%.1fV".format(Locale.UK, it) } ?: "battery not read"
+                val what = if (first == null) "no reply" else short(clean(first))
+                note("Plug answered, car didn't ($what, $vText) - ignition off?")
                 main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
                 return@launch
             }
@@ -331,6 +389,7 @@ class ObdManager(private val context: Context) {
             connectedAt = System.currentTimeMillis()
             note(if (droppedAt > 0) "Reading the car again after ${(connectedAt - droppedAt) / 1000}s" else "Reading the car")
             droppedAt = 0
+            waitingSince = 0
             _status.value = PlugStatus.CONNECTED
             pollLoop()
         }
@@ -367,11 +426,21 @@ class ObdManager(private val context: Context) {
         var n = 0
         var failures = 0
         var slow = 0
+        var quietRounds = 0
         var baro: Double? = null
         while (scope.isActive && gatt != null) {
             if (pausePolling) { delay(200); continue }
+            lastWhy = ""
             val rpm = readPid(Pids.RPM)
+            val whyRpm = if (rpm == null) lastWhy else ""
             val speed = readPid(Pids.SPEED)
+            val whySpeed = if (speed == null) lastWhy else ""
+            val carSilent = lastNoData
+            if (rpm == null && speed == null) {
+                // Neither main reading came back: skip the slower ones this pass.
+                lastWhy = listOf(whyRpm, whySpeed).filter { it.isNotEmpty() }.joinToString("; ")
+                lastNoData = carSilent
+            }
             // Fuel changes slowly: read it every 10th pass once we have it, but every pass
             // until the first good reading, and never blank a good reading after one missed answer.
             val prev = _live.value
@@ -380,38 +449,65 @@ class ObdManager(private val context: Context) {
             var outside = prev.outsideC
             var volts = prev.volts
             var boost = prev.boostBar
-            if (Pids.FUEL_LEVEL in supportedPids && (fuel == null || n % 10 == 0)) {
-                readPid(Pids.FUEL_LEVEL)?.let { fuel = it }
-            }
-            // Boost changes quickly, so read it often; the rest change slowly.
-            if (Pids.MAP in supportedPids && n % 2 == 0) {
-                if (baro == null || n % 60 == 0) baro = if (Pids.BARO in supportedPids) readPid(Pids.BARO) ?: baro else 101.3
-                readPid(Pids.MAP)?.let { map -> boost = ((map - (baro ?: 101.3)) / 100.0).coerceAtLeast(0.0) }
-            }
-            if (n % 15 == 5) {
-                if (Pids.COOLANT in supportedPids) coolant = readPid(Pids.COOLANT) ?: coolant
-                if (Pids.OUTSIDE in supportedPids) outside = readPid(Pids.OUTSIDE) ?: outside
-                if (Pids.VOLTS in supportedPids) volts = readPid(Pids.VOLTS) ?: volts
+            if (rpm != null || speed != null) {
+                if (Pids.FUEL_LEVEL in supportedPids && (fuel == null || n % 10 == 0)) {
+                    readPid(Pids.FUEL_LEVEL)?.let { fuel = it }
+                }
+                // Boost changes quickly, so read it often; the rest change slowly.
+                if (Pids.MAP in supportedPids && n % 2 == 0) {
+                    if (baro == null || n % 60 == 0) baro = if (Pids.BARO in supportedPids) readPid(Pids.BARO) ?: baro else 101.3
+                    readPid(Pids.MAP)?.let { map -> boost = ((map - (baro ?: 101.3)) / 100.0).coerceAtLeast(0.0) }
+                }
+                if (n % 15 == 5) {
+                    if (Pids.COOLANT in supportedPids) coolant = readPid(Pids.COOLANT) ?: coolant
+                    if (Pids.OUTSIDE in supportedPids) outside = readPid(Pids.OUTSIDE) ?: outside
+                    if (Pids.VOLTS in supportedPids) volts = readPid(Pids.VOLTS) ?: volts
+                }
             }
             if (rpm == null && speed == null) {
                 if (lastNoData) {
-                    // The plug is answering but the car isn't: engine probably off.
+                    // The plug is answering but the car isn't. That can be the engine being
+                    // switched off, or just a brief hiccup while driving. The plug's own battery
+                    // reading tells them apart: above 13V the alternator is charging, so the
+                    // engine is still running and we keep going.
                     failures++
-                    if (failures >= 8) {
-                        note("Car stopped answering (engine off?) - waiting for it")
-                        droppedAt = System.currentTimeMillis()
-                        main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
-                        return
+                    note("Car missed revs and speed: $lastWhy")
+                    if (failures >= 3) {
+                        val v = plugVolts()
+                        val vText = v?.let { "%.1fV".format(Locale.UK, it) } ?: "battery not read"
+                        if (v != null && v >= 13.0) {
+                            quietRounds++
+                            failures = 0
+                            if (quietRounds >= 4) {
+                                // Engine running but the car has stayed silent a while: start afresh.
+                                note("Car quiet for a while, battery $vText - restarting the plug at once")
+                                droppedAt = System.currentTimeMillis()
+                                waitingSince = droppedAt
+                                quickRetry = true
+                                main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
+                                return
+                            }
+                            note("Car quiet but battery $vText (engine running) - carrying on")
+                        } else if (v != null || failures >= 8) {
+                            note("Car stopped answering, battery $vText - engine off, waiting for it")
+                            droppedAt = System.currentTimeMillis()
+                            waitingSince = droppedAt
+                            main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
+                            return
+                        }
                     }
                 } else {
                     // The plug itself went quiet. Check it's still there before giving up.
                     slow++
+                    note("Plug slow: $lastWhy")
                     if (slow >= 3) {
                         note("Plug slow to answer - checking it")
                         val alive = send("ATI", 2000) ?: send("ATI", 2000)
                         if (alive == null) {
-                            note("Plug not answering - reconnecting")
+                            note("Plug not answering - reconnecting at once")
                             droppedAt = System.currentTimeMillis()
+                            waitingSince = droppedAt
+                            quickRetry = true
                             main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
                             return
                         }
@@ -419,7 +515,7 @@ class ObdManager(private val context: Context) {
                         slow = 0
                     }
                 }
-            } else { failures = 0; slow = 0 }
+            } else { failures = 0; slow = 0; quietRounds = 0 }
             _live.value = LiveData(
                 rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
                 coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,
@@ -429,8 +525,18 @@ class ObdManager(private val context: Context) {
     }
 
     private suspend fun readPid(pid: Int): Double? {
-        val reply = send("01%02X".format(Locale.UK, pid)) ?: return null
-        val bytes = bytesFor(reply, pid) ?: return null
+        val cmd = "01%02X".format(Locale.UK, pid)
+        val t0 = System.currentTimeMillis()
+        val reply = send(cmd)
+        if (reply == null) {
+            lastWhy = "$cmd no reply after ${"%.1f".format(Locale.UK, (System.currentTimeMillis() - t0) / 1000.0)}s"
+            return null
+        }
+        val bytes = bytesFor(reply, pid)
+        if (bytes == null) {
+            lastWhy = "$cmd answered '${short(reply)}' after ${System.currentTimeMillis() - t0}ms"
+            return null
+        }
         return Pids.table[pid]?.decode?.invoke(bytes.take(Pids.byteCount(pid)).toIntArray())
     }
 

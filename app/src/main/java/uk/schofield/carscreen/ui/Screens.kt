@@ -473,6 +473,7 @@ fun SettingsScreen(
     prefs: Prefs,
     status: PlugStatus,
     fuelSupported: Boolean,
+    fuelRaw: Double? = null,
     version: String,
     onBack: () -> Unit,
     onFindPlug: () -> Unit,
@@ -555,6 +556,29 @@ fun SettingsScreen(
             },
         ) {
             ActionButton("Find plug", onClick = onFindPlug)
+        }
+        if (fuelSupported) {
+            var brimDialog by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+            var fuelNote by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+            val shown = uk.schofield.carscreen.Fuel.calibrated(fuelRaw, prefs)
+            SettingRow(
+                "Fuel gauge",
+                (fuelNote?.let { "$it\n" } ?: "") +
+                    "The car's ${uk.schofield.carscreen.Fuel.fmt(prefs.fuelEmptyRaw)}% counts as empty and ${uk.schofield.carscreen.Fuel.fmt(prefs.fuelFullRaw)}% as full (${prefs.tankLitres.toInt()}-litre tank). " +
+                    (if (fuelRaw != null && shown != null) "Now: car says ${Math.round(fuelRaw)}%, shown as ${Math.round(shown)}% (about ${uk.schofield.carscreen.Fuel.litresLeft(shown, prefs)} litres). " else "") +
+                    "Each time you fill to the brim, tap Brimmed it with the engine running.",
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Brimmed it", primary = true, enabled = status == PlugStatus.CONNECTED) { brimDialog = true }
+                    ActionButton("Reset") { uk.schofield.carscreen.Fuel.reset(prefs); fuelNote = "Back to the starting calibration." }
+                }
+            }
+            if (brimDialog) {
+                BrimDialog(
+                    onSave = { litres -> fuelNote = uk.schofield.carscreen.Fuel.brimmed(litres, prefs); brimDialog = false },
+                    onCancel = { brimDialog = false },
+                )
+            }
         }
         SettingRow("Car scan", "Lists every reading your car reports. Run it parked with the engine running.") {
             ActionButton("Open car scan", enabled = status == PlugStatus.CONNECTED, onClick = onCarScan)

@@ -58,6 +58,32 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("overlayAsked", false)
         set(v) { sp.edit().putBoolean("overlayAsked", v).apply() }
 
+    /**
+     * Fuel calibration. The Astra's fuel reading doesn't use the full 0–100%: brimmed it
+     * reports about 76%, and nearly empty about 10%. These are the car's readings that mean
+     * empty and full; the gauges show the level stretched between them.
+     */
+    var fuelEmptyRaw by mutableStateOf(sp.getFloat("fuelEmptyRaw", 9.7f))
+        private set
+    var fuelFullRaw by mutableStateOf(sp.getFloat("fuelFullRaw", 76.1f))
+        private set
+    var tankLitres by mutableStateOf(sp.getFloat("tankLitres", 56f))
+        private set
+    /** How many brim fills have refined the calibration (the first one counts fully, later ones are averaged in). */
+    var fuelFills by mutableStateOf(sp.getInt("fuelFills", 0))
+        private set
+    fun changeFuelCalibration(empty: Float, full: Float, fills: Int) {
+        fuelEmptyRaw = empty; fuelFullRaw = full; fuelFills = fills
+        sp.edit().putFloat("fuelEmptyRaw", empty).putFloat("fuelFullRaw", full).putInt("fuelFills", fills).apply()
+    }
+    /** The car's last fuel reading, and the reading just before the last fill-up (-1 if not known). */
+    var fuelLastRaw: Float
+        get() = sp.getFloat("fuelLastRaw", -1f)
+        set(v) { sp.edit().putFloat("fuelLastRaw", v).apply() }
+    var fuelBeforeFillRaw: Float
+        get() = sp.getFloat("fuelBeforeFillRaw", -1f)
+        set(v) { sp.edit().putFloat("fuelBeforeFillRaw", v).apply() }
+
     fun changeLayout(v: Layout) { layout = v; sp.edit().putString("layout", v.name).apply() }
     fun changeGaugeStyle(v: GaugeStyle) { gaugeStyle = v; sp.edit().putString("gaugeStyle", v.name).apply() }
     fun changeUnit(v: SpeedUnit) { unit = v; sp.edit().putString("unit", v.name).apply() }

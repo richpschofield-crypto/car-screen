@@ -204,6 +204,8 @@ class MainActivity : ComponentActivity() {
             while (true) { now = clock(); gps.expireIfStale(); delay(1000) }
         }
 
+        LaunchedEffect(live.fuelPct) { live.fuelPct?.let { Fuel.noteReading(it, prefs) } }
+
         val dash = run {
             val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
             DashState(
@@ -212,7 +214,7 @@ class MainActivity : ComponentActivity() {
                 rpm = if (status == PlugStatus.CONNECTED) live.rpm else null,
                 speedKmh = obdSpeed ?: gpsKmh,
                 speedFromGps = obdSpeed == null,
-                fuelPct = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
+                fuelPct = if (status == PlugStatus.CONNECTED) Fuel.calibrated(live.fuelPct, prefs) else null,
                 coolantC = if (status == PlugStatus.CONNECTED) live.coolantC else null,
                 outsideC = if (status == PlugStatus.CONNECTED) live.outsideC else null,
                 volts = if (status == PlugStatus.CONNECTED) live.volts else null,
@@ -280,6 +282,7 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     status = status,
                     fuelSupported = obd.fuelSupported(),
+                    fuelRaw = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
                     version = versionName(),
                     onBack = { page = mainPage },
                     onFindPlug = { obd.findPlugs(); page = Page.PLUG_PICKER },

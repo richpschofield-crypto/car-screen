@@ -41,6 +41,10 @@ class GpsSpeed(context: Context) {
         }
     }
 
+    /** Current GPS speed in km/h if there has been a fix in the last 5 seconds, else null. */
+    fun freshKmh(): Double? =
+        if (SystemClock.elapsedRealtime() - lastFixAt <= 5000) _kmh.value else null
+
     /** Forget a reading that has gone stale (no fix for 5 seconds). */
     fun expireIfStale() {
         if (_kmh.value != null && SystemClock.elapsedRealtime() - lastFixAt > 5000) _kmh.value = null

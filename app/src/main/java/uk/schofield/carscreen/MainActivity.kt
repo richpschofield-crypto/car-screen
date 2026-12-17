@@ -99,9 +99,7 @@ class MainActivity : ComponentActivity() {
             val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             if (plugged) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            // Charging has just started (car switched on): look for the OBD plug straight away
-            // rather than waiting for the next slow retry.
-            if (plugged && wasPlugged == false) obd.wakeUp()
+            // (The OBD plug listens for the charger itself, so it wakes even with the screen off.)
             wasPlugged = plugged
         }
     }
@@ -128,6 +126,7 @@ class MainActivity : ComponentActivity() {
         if (uk.schofield.carscreen.ui.shouldPlayStartup(prefs)) startupPending = true
         ContextCompat.registerReceiver(this, powerReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (hasPermissions()) startServices()
+        obd.wakeUp("Car Screen opened")
     }
 
     override fun onResume() {

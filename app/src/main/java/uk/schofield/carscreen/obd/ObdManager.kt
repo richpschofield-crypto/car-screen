@@ -12,7 +12,13 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.CompletableDeferred
@@ -114,33 +120,62 @@ class ObdManager(private val context: Context) {
 
     // ---------------- Retry timing ----------------
     // Straight after losing the car mid-drive, try again at once. While parked, try every
-    // ~15 seconds for the first 2 minutes, then every minute, then every 2 minutes after
-    // 10 minutes, so the plug can go to sleep and the tablet battery isn't run down.
-    // Plugging the tablet into the charger (the car starting) skips the wait.
+    // 5 seconds for the first 2 minutes, then every minute, then every 2 minutes.
+    // After 30 minutes, if the tablet isn't charging (car off overnight), stop looking
+    // altogether until the tablet starts charging or Car Screen is opened.
     private var waitingSince = 0L
     @Volatile private var quickRetry = false
+    @Volatile private var asleep = false
 
-    private fun retryDelayMs(): Long {
+    private fun retryDelayMs(): Long? {
         if (quickRetry) { quickRetry = false; return 300 }
         if (waitingSince == 0L) waitingSince = System.currentTimeMillis()
         val waited = System.currentTimeMillis() - waitingSince
         return when {
             waited < 2 * 60_000 -> 5_000
             waited < 10 * 60_000 -> 60_000
-            else -> 120_000
+            waited < 30 * 60_000 -> 120_000
+            isCharging() -> 120_000
+            else -> null
         }
     }
 
-    /** The tablet has just started charging (car switched on): look for the plug now. */
-    fun wakeUp() {
+    private fun isCharging(): Boolean = try {
+        val f = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        val i = if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(null, f, Context.RECEIVER_NOT_EXPORTED)
+                else context.registerReceiver(null, f)
+        (i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    } catch (_: Exception) { true }
+
+    /** Look for the plug now: the tablet started charging (car switched on) or Car Screen was opened. */
+    fun wakeUp(why: String = "Tablet charging") {
         main.post {
             if (targetAddress == null || _status.value == PlugStatus.CONNECTED || _status.value == PlugStatus.STARTING) return@post
             waitingSince = System.currentTimeMillis()
+            asleep = false
             main.removeCallbacks(retryRunnable)
-            note("Tablet charging - looking for the car now")
+            note("$why - looking for the car now")
             connect()
         }
     }
+
+    // Listens for the charger itself, so the plug wakes even while the screen is off.
+    private val chargerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) { wakeUp() }
+    }
+    init {
+        try {
+            ContextCompat.registerReceiver(context, chargerReceiver, IntentFilter(Intent.ACTION_POWER_CONNECTED),
+                ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (_: Exception) {}
+    }
+
+    // The car's protocol, remembered after the first good connection (6 = CAN 11-bit 500k).
+    // Fixing it stops the plug going back into "auto search" after a glitch.
+    private val obdPrefs = context.getSharedPreferences("obd", Context.MODE_PRIVATE)
+    private var knownProtocol: String?
+        get() = obdPrefs.getString("protocol", null)
+        set(v) { obdPrefs.edit().putString("protocol", v).apply() }
 
     // What the last question to the plug was, and what came back, for the diary.
     @Volatile private var lastWhy = ""
@@ -228,7 +263,14 @@ class ObdManager(private val context: Context) {
 
     private fun retryLater() {
         main.removeCallbacks(retryRunnable)
-        if (targetAddress != null) main.postDelayed(retryRunnable, retryDelayMs())
+        if (targetAddress == null) return
+        val d = retryDelayMs()
+        if (d == null) {
+            if (!asleep) note("Car off 30 min and tablet not charging - stopped looking until it charges or Car Screen is opened")
+            asleep = true
+            return
+        }
+        main.postDelayed(retryRunnable, d)
     }
 
     private val retryRunnable = Runnable { connect() }
@@ -369,7 +411,7 @@ class ObdManager(private val context: Context) {
         sessionJob = scope.launch {
             delay(300)
             if (send("ATZ", 4000) == null) send("ATZ", 4000)
-            for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) send(cmd)
+            setUpPlug()
             // First request makes the plug search for the car's protocol, which can take a while.
             var first = send("0100", 12_000)
             if (first == null || !clean(first).contains("4100")) first = send("0100", 12_000)
@@ -386,6 +428,7 @@ class ObdManager(private val context: Context) {
                 return@launch
             }
             readMapScale()
+            rememberProtocol()
             connectedAt = System.currentTimeMillis()
             note(if (droppedAt > 0) "Reading the car again after ${(connectedAt - droppedAt) / 1000}s" else "Reading the car")
             droppedAt = 0
@@ -393,6 +436,35 @@ class ObdManager(private val context: Context) {
             _status.value = PlugStatus.CONNECTED
             pollLoop()
         }
+    }
+
+    /** Plug settings: no echo, no spaces, no headers, and the car's protocol (fixed once known). */
+    private suspend fun setUpPlug() {
+        val proto = knownProtocol ?: "0"
+        for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP$proto")) send(cmd)
+    }
+
+    /** After a good connection, ask the plug which protocol it used and keep it for next time. */
+    private suspend fun rememberProtocol() {
+        if (knownProtocol != null) return
+        val r = send("ATDPN", 2000)?.let { clean(it).trim('\r').trim() } ?: return
+        val n = r.removePrefix("A").takeLast(1)
+        if (n.length == 1 && n[0] in "123456789ABC") {
+            knownProtocol = n
+            note("Car protocol $n remembered - fixed from now on")
+        }
+    }
+
+    /**
+     * Full soft restart of the plug without dropping Bluetooth: warm start, settings again,
+     * then ask the car what it supports. True if the car answers.
+     */
+    private suspend fun warmRestart(): Boolean {
+        send("ATWS", 3000)
+        delay(200)
+        setUpPlug()
+        val r = send("0100", 5000) ?: return false
+        return clean(r).contains("4100")
     }
 
     private suspend fun readSupportedPids(first: String?): Set<Int> {
@@ -426,7 +498,8 @@ class ObdManager(private val context: Context) {
         var n = 0
         var failures = 0
         var slow = 0
-        var quietRounds = 0
+        var resetAt = 0L
+        var resetKind = ""
         var baro: Double? = null
         while (scope.isActive && gatt != null) {
             if (pausePolling) { delay(200); continue }
@@ -466,32 +539,37 @@ class ObdManager(private val context: Context) {
             }
             if (rpm == null && speed == null) {
                 if (lastNoData) {
-                    // The plug is answering but the car isn't. That can be the engine being
-                    // switched off, or just a brief hiccup while driving. The plug's own battery
-                    // reading tells them apart: above 13V the alternator is charging, so the
-                    // engine is still running and we keep going.
+                    // The plug is answering but the car isn't. On this car that's almost
+                    // always the plug's own link to the car getting stuck after a glitch
+                    // (it starts with CAN ERROR / NO DATA and lasts until the plug is reset).
+                    // So: a quick reset after 2 misses, a warm restart after 4, and only then
+                    // decide. GPS tells "engine off" apart from "still driving".
                     failures++
                     note("Car missed revs and speed: $lastWhy")
-                    if (failures >= 3) {
-                        val v = plugVolts()
-                        val vText = v?.let { "%.1fV".format(Locale.UK, it) } ?: "battery not read"
-                        if (v != null && v >= 13.0) {
-                            quietRounds++
+                    if (failures == 2) {
+                        send("ATPC", 1500)
+                        resetAt = System.currentTimeMillis(); resetKind = "quick reset"
+                        note("Quick reset of the plug's link to the car")
+                    } else if (failures >= 4) {
+                        note("Still quiet - warm restart of the plug")
+                        val t0 = System.currentTimeMillis()
+                        if (warmRestart()) {
+                            note("Car answering again after warm restart (${System.currentTimeMillis() - t0}ms)")
                             failures = 0
-                            if (quietRounds >= 4) {
-                                // Engine running but the car has stayed silent a while: start afresh.
-                                note("Car quiet for a while, battery $vText - restarting the plug at once")
-                                droppedAt = System.currentTimeMillis()
-                                waitingSince = droppedAt
-                                quickRetry = true
-                                main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
-                                return
-                            }
-                            note("Car quiet but battery $vText (engine running) - carrying on")
-                        } else if (v != null || failures >= 8) {
-                            note("Car stopped answering, battery $vText - engine off, waiting for it")
+                            resetAt = 0
+                        } else {
+                            val v = plugVolts()
+                            val vText = v?.let { "%.1fV".format(Locale.UK, it) } ?: "battery not read"
+                            val kmh = uk.schofield.carscreen.CarLink.gps(context).freshKmh()
                             droppedAt = System.currentTimeMillis()
                             waitingSince = droppedAt
+                            if (kmh != null && kmh >= 8.0) {
+                                note("Car still silent but GPS says ${kmh.toInt()} km/h ($vText) - reconnecting Bluetooth at once")
+                                quickRetry = true
+                            } else {
+                                val gpsText = kmh?.let { "GPS ${it.toInt()} km/h" } ?: "no GPS speed"
+                                note("Car not answering, not moving ($gpsText, $vText) - engine off, waiting for it")
+                            }
                             main.post { closeGatt(); _status.value = PlugStatus.SEARCHING; retryLater() }
                             return
                         }
@@ -515,7 +593,10 @@ class ObdManager(private val context: Context) {
                         slow = 0
                     }
                 }
-            } else { failures = 0; slow = 0; quietRounds = 0 }
+            } else {
+                if (resetAt > 0) note("Car answering again after $resetKind (${System.currentTimeMillis() - resetAt}ms)")
+                resetAt = 0; failures = 0; slow = 0
+            }
             _live.value = LiveData(
                 rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
                 coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,

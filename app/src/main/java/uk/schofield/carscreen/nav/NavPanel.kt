@@ -78,6 +78,7 @@ fun NavPanel(modifier: Modifier = Modifier) {
                     .headerInstructionsTextColor(android.graphics.Color.parseColor("#FF6A2E"))
                     .headerDistanceValueTextColor(android.graphics.Color.parseColor("#FF6A2E"))
             )
+            if (p.racing) holder.view.setForceNightMode(com.google.android.libraries.navigation.ForceNightMode.FORCE_NIGHT)
             holder.view.setSpeedometerEnabled(true)
             holder.view.setSpeedLimitIconEnabled(true)
         } catch (_: Exception) {}

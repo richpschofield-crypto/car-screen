@@ -150,7 +150,13 @@ fun ActionButton(label: String, primary: Boolean = false, enabled: Boolean = tru
     Box(
         Modifier
             .heightIn(min = 52.dp)
-            .background(if (primary) p.accentBg else p.panel2, RoundedCornerShape(12.dp))
+            .then(
+                when {
+                    p.racing && primary -> Modifier.background(racingAccentBrush(), RoundedCornerShape(12.dp))
+                    p.racing -> Modifier.background(racingPanelBrush(), RoundedCornerShape(12.dp))
+                    else -> Modifier.background(if (primary) p.accentBg else p.panel2, RoundedCornerShape(12.dp))
+                }
+            )
             .border(1.dp, p.border, RoundedCornerShape(12.dp))
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 20.dp),
@@ -185,7 +191,10 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit
     val p = LocalPalette.current
     Box(
         modifier
-            .background(p.panel, RoundedCornerShape(16.dp))
+            .then(
+                if (p.racing) Modifier.background(racingPanelBrush(), RoundedCornerShape(16.dp))
+                else Modifier.background(p.panel, RoundedCornerShape(16.dp))
+            )
             .border(1.dp, p.border, RoundedCornerShape(16.dp)),
     ) { content() }
 }
@@ -455,7 +464,7 @@ private fun MapArea(
     extra: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
     val limit = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
-    MapPanel(nightMode = prefs.colourMode == ColourMode.NIGHT, modifier = modifier) {
+    MapPanel(nightMode = prefs.colourMode == ColourMode.NIGHT || prefs.look == Look.RACING, racing = prefs.look == Look.RACING, modifier = modifier) {
         DestinationBar(prefs, onGo, Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp))
         Column(
             Modifier.align(Alignment.BottomStart).padding(14.dp),
@@ -503,10 +512,14 @@ fun SettingsScreen(
             Text("Settings", color = p.text, fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             ActionButton("Back to driving", primary = true, onClick = onBack)
         }
-        SettingRow("Look", if (prefs.look == Look.PHOTO) "Photo: the Kingston riverside with frosted panels and the icon bar." else "Classic: orange to match the dash.") {
+        SettingRow("Look", when (prefs.look) {
+            Look.PHOTO -> "Photo: the Kingston riverside with frosted panels and the icon bar."
+            Look.RACING -> "Racing: black and orange glow, racing dials and a tilted map with your Astra. Always dark."
+            Look.CLASSIC -> "Classic: orange to match the dash."
+        }) {
             Segmented(
-                listOf("Classic" to (prefs.look == Look.CLASSIC), "Photo" to (prefs.look == Look.PHOTO))
-            ) { prefs.changeLook(if (it == 0) Look.CLASSIC else Look.PHOTO) }
+                listOf("Classic" to (prefs.look == Look.CLASSIC), "Photo" to (prefs.look == Look.PHOTO), "Racing" to (prefs.look == Look.RACING))
+            ) { prefs.changeLook(Look.entries[it]) }
         }
         SettingRow("Day and night", "Night uses darker colours (or the evening picture in the Photo look). Switches automatically in a later stage.") {
             Segmented(

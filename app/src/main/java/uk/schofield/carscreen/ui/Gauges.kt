@@ -55,6 +55,10 @@ fun ClassicDial(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalPalette.current
+    if (p.racing) {
+        RacingDial(value, max, labelEvery, minorEvery, labelScale, redFrom, title, reading, modifier)
+        return
+    }
     Canvas(modifier = modifier.aspectRatio(1f)) {
         val r = min(size.width, size.height) / 2f
         val c = Offset(size.width / 2f, size.height / 2f)
@@ -126,6 +130,7 @@ private fun DrawScope.drawLabel(text: String, at: Offset, sizePx: Float, colour:
 @Composable
 fun FuelBar(fuelPct: Double?, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
+    if (p.racing) { RacingFuel(fuelPct, modifier); return }
     Column(
         modifier
             .background(p.panel, RoundedCornerShape(16.dp))
@@ -250,4 +255,133 @@ fun SpeedPill(speed: Int?, unitLabel: String, modifier: Modifier = Modifier) {
 @Composable
 fun FillBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+}
+
+
+// ---------------- Racing look ----------------
+
+/**
+ * Racing dial: dark face, a glowing orange arc up to the reading, ticks lit up to the needle,
+ * a short glowing pointer, and the reading large in a centre hub.
+ */
+@Composable
+private fun RacingDial(
+    value: Double?,
+    max: Double,
+    labelEvery: Double,
+    minorEvery: Double,
+    labelScale: Double,
+    redFrom: Double?,
+    title: String,
+    reading: String,
+    modifier: Modifier,
+) {
+    val p = LocalPalette.current
+    Canvas(modifier = modifier.aspectRatio(1f)) {
+        val r = min(size.width, size.height) / 2f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val shown = (value ?: 0.0).coerceIn(0.0, max)
+        val frac = (shown / max).toFloat()
+
+        // Face
+        drawCircle(
+            androidx.compose.ui.graphics.Brush.radialGradient(
+                listOf(Color(0xFF1E110C), Color(0xFF0C0706)), center = Offset(c.x, c.y - r * 0.2f), radius = r * 1.1f,
+            ),
+            radius = r, center = c,
+        )
+        drawCircle(Color(0xFF2E170F), radius = r, center = c, style = Stroke(r * 0.012f))
+
+        val arcR = r * 0.84f
+        val tl = Offset(c.x - arcR, c.y - arcR)
+        val sz = Size(arcR * 2, arcR * 2)
+        // Track, red zone, then the lit arc with a soft glow underneath.
+        drawArc(Color(0xFF22110B), START_ANGLE, SWEEP, false, tl, sz, style = Stroke(r * 0.06f, cap = StrokeCap.Round))
+        if (redFrom != null) {
+            val sf = (redFrom / max).toFloat()
+            drawArc(p.redZone.copy(alpha = 0.55f), START_ANGLE + SWEEP * sf, SWEEP * (1 - sf), false, tl, sz, style = Stroke(r * 0.06f))
+        }
+        if (frac > 0f) {
+            drawArc(RacingOrange.copy(alpha = 0.22f), START_ANGLE, SWEEP * frac, false, tl, sz, style = Stroke(r * 0.16f, cap = StrokeCap.Round))
+            drawArc(RacingOrange.copy(alpha = 0.35f), START_ANGLE, SWEEP * frac, false, tl, sz, style = Stroke(r * 0.10f, cap = StrokeCap.Round))
+            drawArc(RacingOrange, START_ANGLE, SWEEP * frac, false, tl, sz, style = Stroke(r * 0.06f, cap = StrokeCap.Round))
+        }
+
+        // Ticks and numbers
+        var v = 0.0
+        while (v <= max + 0.0001) {
+            val major = isMultiple(v, labelEvery)
+            val a = angleFor(v, max)
+            val outer = arcR - r * 0.09f
+            val inner = outer - (if (major) r * 0.11f else r * 0.055f)
+            val lit = v <= shown + 0.0001 && value != null
+            val inRed = redFrom != null && v >= redFrom
+            val col = when {
+                inRed -> p.redZone
+                lit -> Color(0xFFFF7A3D)
+                major -> Color(0xFFD8C6BB)
+                else -> Color(0xFF5B463D)
+            }
+            drawLine(col, pointAt(c, outer, a), pointAt(c, inner, a), strokeWidth = if (major) r * 0.02f else r * 0.011f, cap = StrokeCap.Round)
+            if (major) drawLabel(fmt(v * labelScale), pointAt(c, inner - r * 0.12f, a), r * 0.105f,
+                if (inRed) p.redZone else if (lit) Color(0xFFFF9A6B) else Color(0xFF8D7568))
+            v += minorEvery
+        }
+
+        // Short pointer riding just inside the arc, with a glow.
+        if (value != null) {
+            val a = angleFor(shown, max)
+            val from = pointAt(c, arcR - r * 0.30f, a)
+            val to = pointAt(c, arcR - r * 0.10f, a)
+            drawLine(RacingOrange.copy(alpha = 0.35f), from, to, strokeWidth = r * 0.075f, cap = StrokeCap.Round)
+            drawLine(RacingOrange, from, to, strokeWidth = r * 0.03f, cap = StrokeCap.Round)
+        }
+
+        // Centre hub with the reading
+        drawCircle(Color(0xFF0C0706), radius = r * 0.40f, center = c)
+        drawCircle(Color(0xFF3A1A10), radius = r * 0.40f, center = c, style = Stroke(r * 0.012f))
+        drawLabel(reading, Offset(c.x, c.y - r * 0.02f), r * if (reading.length > 3) 0.24f else 0.36f, p.text, bold = true)
+        drawLabel(title.uppercase(), Offset(c.x, c.y + r * 0.24f), r * 0.075f, p.muted)
+    }
+}
+
+/** Racing fuel gauge: a row of LED-style segments, E ½ F underneath. */
+@Composable
+private fun RacingFuel(fuelPct: Double?, modifier: Modifier) {
+    val p = LocalPalette.current
+    val segs = 20
+    val lit = (((fuelPct ?: 0.0) / 100.0) * segs).toInt().coerceIn(0, segs)
+    val low = fuelPct != null && fuelPct < 15.0
+    Column(
+        modifier
+            .background(racingPanelBrush(), RoundedCornerShape(16.dp))
+            .border(1.dp, p.border, RoundedCornerShape(16.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("FUEL", color = p.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+            Text(fuelPct?.let { "${it.toInt()}%" } ?: "–", color = p.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (i in 0 until segs) {
+                val on = i < lit
+                Box(
+                    Modifier.weight(1f).height(20.dp).background(
+                        when {
+                            on && low -> p.redZone
+                            on -> RacingOrange
+                            else -> Color(0xFF24120C)
+                        },
+                        RoundedCornerShape(3.dp),
+                    )
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("E", color = p.muted, fontSize = 13.sp)
+            Text("½", color = p.muted, fontSize = 13.sp)
+            Text("F", color = p.muted, fontSize = 13.sp)
+        }
+    }
 }

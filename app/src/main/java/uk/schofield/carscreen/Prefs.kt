@@ -9,7 +9,7 @@ enum class Layout { MAP_ONLY, MAP_GAUGES, GAUGES_ONLY }
 enum class GaugeStyle { CLASSIC, DIGITAL }
 enum class SpeedUnit { MPH, KMH }
 enum class ColourMode { DAY, NIGHT }
-enum class Look { CLASSIC, PHOTO }
+enum class Look { CLASSIC, PHOTO, RACING }
 enum class Season { AUTO, EVERYDAY, SUMMER }
 
 /** Settings that are remembered between trips. Stored on the tablet only. */

@@ -222,7 +222,7 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        CompositionLocalProvider(LocalPalette provides paletteFor(prefs.colourMode)) {
+        CompositionLocalProvider(LocalPalette provides paletteFor(prefs.colourMode, prefs.look)) {
             BackHandler(enabled = permitted && page != mainPage) {
                 page = when (page) {
                     Page.SETTINGS, Page.CAR_CHECK, Page.DRIVING -> mainPage

@@ -17,6 +17,8 @@ data class Palette(
     val redZone: Color,
     val ok: Color,
     val warn: Color,
+    /** The Racing look: black and orange glow, racing dials, glass panels, tilted map. */
+    val racing: Boolean = false,
 )
 
 val DayPalette = Palette(
@@ -47,6 +49,37 @@ val NightPalette = Palette(
     warn = Color(0xFFE5484D),
 )
 
+val RacingPalette = Palette(
+    bg = Color(0xFF07080B),
+    panel = Color(0xFF130A08),
+    panel2 = Color(0xFF1A0D09),
+    border = Color(0xFF3A1A10),
+    text = Color(0xFFF6EFE9),
+    muted = Color(0xFFB9A79C),
+    accentBg = Color(0xFFFF5A24),
+    accentText = Color(0xFF120806),
+    redZone = Color(0xFFE1251B),
+    ok = Color(0xFF4ADE80),
+    warn = Color(0xFFE5484D),
+    racing = true,
+)
+
+/** Racing orange used for glows, lit ticks and the value arc. */
+val RacingOrange = Color(0xFFFF5A24)
+
 fun paletteFor(mode: ColourMode) = if (mode == ColourMode.NIGHT) NightPalette else DayPalette
 
+fun paletteFor(mode: ColourMode, look: uk.schofield.carscreen.Look) =
+    if (look == uk.schofield.carscreen.Look.RACING) RacingPalette else paletteFor(mode)
+
 val LocalPalette = staticCompositionLocalOf { DayPalette }
+
+/** Smoked-glass panel fill for the Racing look: a warm dark top fading to near black. */
+fun racingPanelBrush() = androidx.compose.ui.graphics.Brush.verticalGradient(
+    listOf(Color(0xFF1A0D09), Color(0xFF0D0807))
+)
+
+/** Lit orange fill for primary buttons in the Racing look. */
+fun racingAccentBrush() = androidx.compose.ui.graphics.Brush.verticalGradient(
+    listOf(Color(0xFFFF6A2A), Color(0xFFE8360F))
+)

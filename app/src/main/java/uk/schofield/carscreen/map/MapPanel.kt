@@ -48,8 +48,8 @@ import uk.schofield.carscreen.ui.LocalPalette
  * Holds a Google navigation view used as a plain map (no route, no turn banners).
  * It is the same map component the navigation screen uses, so the two never clash.
  */
-private class MapHolder(context: Context) {
-    val view = NavigationView(context)
+private class MapHolder(context: Context, racing: Boolean) {
+    val view = RacingMap.view(context, racing)
     private var started = false
     private var resumed = false
     private var destroyed = false
@@ -120,11 +120,13 @@ fun MapPanel(nightMode: Boolean, modifier: Modifier = Modifier, racing: Boolean 
 private fun LiveMap(nightMode: Boolean, racing: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val holder = remember { MapHolder(context) }
+    val holder = remember(racing) { MapHolder(context, racing) }
     var map by remember { mutableStateOf<GoogleMap?>(null) }
     var following by remember { mutableStateOf(true) }
 
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, holder) {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) holder.on(Lifecycle.Event.ON_START)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) holder.on(Lifecycle.Event.ON_RESUME)
         val observer = LifecycleEventObserver { _, event -> holder.on(event) }
         lifecycle.addObserver(observer)
         onDispose {
@@ -133,7 +135,8 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(holder) {
+        map = null
         try {
             holder.view.getMapAsync { m ->
                 mainThread.post {
@@ -144,7 +147,7 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
         } catch (_: Exception) {}
     }
 
-    LaunchedEffect(nightMode) {
+    LaunchedEffect(nightMode, holder) {
         try {
             holder.view.setForceNightMode(if (nightMode) ForceNightMode.FORCE_NIGHT else ForceNightMode.FORCE_DAY)
         } catch (_: Exception) {}
@@ -171,7 +174,9 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        AndroidView(factory = { holder.view }, modifier = Modifier.fillMaxSize())
+        androidx.compose.runtime.key(holder) {
+            AndroidView(factory = { holder.view }, modifier = Modifier.fillMaxSize())
+        }
         if (!following) {
             Box(Modifier.align(Alignment.BottomCenter).padding(16.dp)) {
                 ActionButton("Re-centre", primary = true) { following = true }

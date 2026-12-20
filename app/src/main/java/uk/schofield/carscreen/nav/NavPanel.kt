@@ -22,8 +22,8 @@ import com.google.android.libraries.navigation.StylingOptions
 import uk.schofield.carscreen.ui.LocalPalette
 
 /** Holds Google's navigation view and passes the screen's start/stop events on to it. */
-private class NavHolder(context: Context) {
-    val view = NavigationView(context)
+private class NavHolder(context: Context, racing: Boolean) {
+    val view = uk.schofield.carscreen.map.RacingMap.view(context, racing)
     private var started = false
     private var resumed = false
     private var destroyed = false
@@ -56,9 +56,11 @@ fun NavPanel(modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val holder = remember { NavHolder(context) }
+    val holder = remember(p.racing) { NavHolder(context, p.racing) }
 
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, holder) {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) holder.on(Lifecycle.Event.ON_START)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) holder.on(Lifecycle.Event.ON_RESUME)
         val observer = LifecycleEventObserver { _, event -> holder.on(event) }
         lifecycle.addObserver(observer)
         onDispose {
@@ -67,7 +69,7 @@ fun NavPanel(modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(holder) {
         try {
             holder.view.setStylingOptions(
                 StylingOptions()
@@ -84,10 +86,10 @@ fun NavPanel(modifier: Modifier = Modifier) {
         } catch (_: Exception) {}
     }
 
-    AndroidView(
+    androidx.compose.runtime.key(holder) { AndroidView(
         factory = { holder.view },
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, p.border, RoundedCornerShape(16.dp)),
-    )
+    ) }
 }

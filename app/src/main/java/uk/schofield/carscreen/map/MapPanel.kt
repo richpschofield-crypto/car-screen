@@ -41,6 +41,7 @@ import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.libraries.navigation.ForceNightMode
 import com.google.android.libraries.navigation.NavigationView
 import uk.schofield.carscreen.Crash
+import uk.schofield.carscreen.drive.Drive
 import uk.schofield.carscreen.ui.ActionButton
 import uk.schofield.carscreen.ui.LocalPalette
 
@@ -140,7 +141,7 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
         try {
             holder.view.getMapAsync { m ->
                 mainThread.post {
-                    setUp(m) { following = false }
+                    setUp(m, racing) { following = false }
                     map = m
                 }
             }
@@ -159,7 +160,7 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
         if (m == null || !racing) null else try {
             m.addMarker(
                 MarkerOptions()
-                    .position(m.myLocation?.let { LatLng(it.latitude, it.longitude) } ?: m.cameraPosition.target)
+                    .position(Drive.location.value?.let { LatLng(it.latitude, it.longitude) } ?: m.cameraPosition.target)
                     .icon(BitmapDescriptorFactory.fromBitmap(astraBitmap(context)))
                     .anchor(0.5f, 0.5f)
                     .flat(true)
@@ -170,7 +171,15 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
     DisposableEffect(car) { onDispose { try { car?.remove() } catch (_: Exception) {} } }
 
     LaunchedEffect(map, following, racing, car) {
-        map?.let { m -> try { followCar(m, following, racing, car) } catch (_: Exception) {} }
+        val m = map ?: return@LaunchedEffect
+        if (racing) {
+            // Racing look: Google's flashing blue dot is off, so the Astra and camera follow the tablet's GPS.
+            try { m.setOnMyLocationChangeListener(null) } catch (_: Exception) {}
+            Drive.location.value?.let { RacingMap.place(m, car, it, following, initial = true) }
+            Drive.location.collect { loc -> if (loc != null) RacingMap.place(m, car, loc, following) }
+        } else {
+            try { followCar(m, following, racing, car) } catch (_: Exception) {}
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -186,7 +195,7 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
 }
 
 @SuppressLint("MissingPermission")
-private fun setUp(map: GoogleMap, onStoppedFollowing: () -> Unit) {
+private fun setUp(map: GoogleMap, racing: Boolean, onStoppedFollowing: () -> Unit) {
     try {
         map.uiSettings.isMyLocationButtonEnabled = false
         map.uiSettings.isMapToolbarEnabled = false
@@ -195,7 +204,8 @@ private fun setUp(map: GoogleMap, onStoppedFollowing: () -> Unit) {
         map.uiSettings.isRotateGesturesEnabled = false
         map.uiSettings.isTiltGesturesEnabled = false
         map.isTrafficEnabled = true
-        map.isMyLocationEnabled = true
+        // In the Racing look the silver Astra shows where you are, so Google's pulsing blue dot is hidden.
+        map.isMyLocationEnabled = !racing
         map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(51.410, -0.305), 15f))
         // A drag or pinch by hand stops following until Re-centre is tapped.
         map.setOnCameraMoveStartedListener { reason ->
@@ -242,37 +252,4 @@ private fun moveCar(car: Marker?, loc: android.location.Location) {
         car.position = LatLng(loc.latitude, loc.longitude)
         if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2f) car.rotation = loc.bearing
     } catch (_: Exception) {}
-}
-
-/**
- * A silver Astra seen from above, pointing up, with headlights, tail lights and an orange glow,
- * drawn in code so no car photo is needed.
- */
-private fun astraBitmap(context: Context): android.graphics.Bitmap {
-    val d = context.resources.displayMetrics.density
-    val w = (64 * d).toInt(); val h = (92 * d).toInt()
-    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-    val cv = android.graphics.Canvas(bmp)
-    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    fun rr(l: Float, t: Float, r: Float, b: Float, rad: Float) =
-        cv.drawRoundRect(android.graphics.RectF(l * d, t * d, r * d, b * d), rad * d, rad * d, paint)
-
-    // Orange glow underneath
-    paint.shader = android.graphics.RadialGradient(32 * d, 48 * d, 40 * d,
-        intArrayOf(0xA0FF3B1F.toInt(), 0x00FF3B1F), null, android.graphics.Shader.TileMode.CLAMP)
-    cv.drawOval(android.graphics.RectF(0f, 2 * d, 64 * d, 92 * d), paint)
-    paint.shader = null
-    // Body with a metallic sheen across it
-    paint.shader = android.graphics.LinearGradient(12 * d, 0f, 52 * d, 0f,
-        intArrayOf(0xFF8F949C.toInt(), 0xFFE6E8EC.toInt(), 0xFF8F949C.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
-    rr(12f, 6f, 52f, 86f, 16f)
-    paint.shader = null
-    // Windscreen, roof, rear screen
-    paint.color = 0xFF141A24.toInt(); rr(16f, 24f, 48f, 38f, 5f)
-    paint.color = 0xFFB9BDC4.toInt(); rr(17f, 40f, 47f, 64f, 4f)
-    paint.color = 0xFF141A24.toInt(); rr(17f, 66f, 47f, 76f, 4f)
-    // Headlights and tail lights
-    paint.color = 0xFFFFF6D8.toInt(); rr(14f, 7f, 24f, 11f, 2f); rr(40f, 7f, 50f, 11f, 2f)
-    paint.color = 0xFFFF2A14.toInt(); rr(14f, 81f, 24f, 85f, 2f); rr(40f, 81f, 50f, 85f, 2f)
-    return bmp
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import com.google.android.libraries.navigation.NavigationApi
 import com.google.android.libraries.navigation.Navigator
+import com.google.android.libraries.navigation.RoadSnappedLocationProvider
 import com.google.android.libraries.navigation.Waypoint
 import java.util.Locale
 
@@ -37,6 +38,7 @@ object GoogleNav {
             override fun onNavigatorReady(nav: Navigator) {
                 navigator = nav
                 nav.setAudioGuidance(Navigator.AudioGuidance.SILENT)
+                listenForSnappedLocation(activity)
                 if (!arrivalAdded) {
                     nav.addArrivalListener {
                         nav.stopGuidance()
@@ -86,11 +88,29 @@ object GoogleNav {
         }
     }
 
+    private var snappedListening = false
+
+    /** Google's road-snapped position, so the Racing car sits on the route line while navigating. */
+    private fun listenForSnappedLocation(activity: Activity) {
+        if (snappedListening) return
+        try {
+            NavigationApi.getRoadSnappedLocationProvider(activity.application)?.let { provider ->
+                provider.addLocationListener(object : RoadSnappedLocationProvider.LocationListener {
+                    override fun onLocationChanged(location: android.location.Location) {
+                        uk.schofield.carscreen.drive.Drive.setSnapped(location)
+                    }
+                })
+                snappedListening = true
+            }
+        } catch (_: Exception) {}
+    }
+
     fun stop() {
         navigator?.let {
             it.stopGuidance()
             it.clearDestinations()
         }
+        uk.schofield.carscreen.drive.Drive.setSnapped(null)
         _state.value = NavState()
     }
 

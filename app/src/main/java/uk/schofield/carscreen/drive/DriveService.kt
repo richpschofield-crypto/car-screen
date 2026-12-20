@@ -45,6 +45,16 @@ object Drive {
     val speedKmh: StateFlow<Double?> = _speedKmh
     internal fun setSpeed(v: Double?) { _speedKmh.value = v }
 
+    /** Latest GPS fix, for drawing the car on the Racing map. */
+    private val _location = MutableStateFlow<android.location.Location?>(null)
+    val location: StateFlow<android.location.Location?> = _location
+    internal fun setLocation(v: android.location.Location) { _location.value = v }
+
+    /** Google's road-snapped position while navigating (keeps the car on the route line). */
+    private val _snapped = MutableStateFlow<android.location.Location?>(null)
+    val snapped: StateFlow<android.location.Location?> = _snapped
+    fun setSnapped(v: android.location.Location?) { _snapped.value = v }
+
     fun start(context: Context) {
         try {
             context.startForegroundService(Intent(context, DriveService::class.java))
@@ -70,6 +80,7 @@ class DriveService : Service() {
         override fun onLocationChanged(location: Location) {
             lastFixAt = SystemClock.elapsedRealtime()
             Drive.setSpeed(if (location.hasSpeed()) location.speed * 3.6 else null)
+            Drive.setLocation(location)
             RoadInfo.onLocation(location, scope)
         }
         @Deprecated("Deprecated in Java")

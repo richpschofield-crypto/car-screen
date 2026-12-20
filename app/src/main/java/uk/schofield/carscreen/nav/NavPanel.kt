@@ -20,6 +20,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.google.android.libraries.navigation.NavigationView
 import com.google.android.libraries.navigation.StylingOptions
 import uk.schofield.carscreen.ui.LocalPalette
+import uk.schofield.carscreen.drive.Drive
+import uk.schofield.carscreen.map.RacingMap
+import uk.schofield.carscreen.map.astraBitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MarkerOptions
+import kotlinx.coroutines.flow.combine
 
 /** Holds Google's navigation view and passes the screen's start/stop events on to it. */
 private class NavHolder(context: Context, racing: Boolean) {
@@ -86,6 +97,40 @@ fun NavPanel(modifier: Modifier = Modifier) {
         } catch (_: Exception) {}
     }
 
+    // Racing look: hide Google's flashing location dot and draw the silver Astra instead,
+    // on Google's road-snapped position so it sits on the route line (GPS until that arrives).
+    var map by remember(holder) { mutableStateOf<GoogleMap?>(null) }
+    LaunchedEffect(holder) {
+        if (!p.racing) return@LaunchedEffect
+        try { holder.view.getMapAsync { m -> mainThread.post { map = m } } } catch (_: Exception) {}
+    }
+    val car = remember(map) {
+        val m = map
+        if (m == null) null else try {
+            m.isMyLocationEnabled = false
+            holder.view.setRecenterButtonEnabled(false)
+            val start = (Drive.snapped.value ?: Drive.location.value)?.let { LatLng(it.latitude, it.longitude) } ?: m.cameraPosition.target
+            m.addMarker(
+                MarkerOptions()
+                    .position(start)
+                    .icon(BitmapDescriptorFactory.fromBitmap(astraBitmap(context)))
+                    .anchor(0.5f, 0.5f)
+                    .flat(true)
+                    .zIndex(10f)
+            )
+        } catch (_: Exception) { null }
+    }
+    DisposableEffect(car) { onDispose { try { car?.remove() } catch (_: Exception) {} } }
+    LaunchedEffect(map, car) {
+        val m = map ?: return@LaunchedEffect
+        var first = true
+        combine(Drive.snapped, Drive.location) { snapped, gps -> snapped ?: gps }.collect { loc ->
+            // Google may switch its dot back on when guidance starts, so keep it off.
+            try { if (m.isMyLocationEnabled) m.isMyLocationEnabled = false } catch (_: Exception) {}
+            if (loc != null) { RacingMap.place(m, car, loc, follow = true, initial = first); first = false }
+        }
+    }
+
     androidx.compose.runtime.key(holder) { AndroidView(
         factory = { holder.view },
         modifier = modifier
@@ -93,3 +138,5 @@ fun NavPanel(modifier: Modifier = Modifier) {
             .border(1.dp, p.border, RoundedCornerShape(16.dp)),
     ) }
 }
+
+private val mainThread = android.os.Handler(android.os.Looper.getMainLooper())

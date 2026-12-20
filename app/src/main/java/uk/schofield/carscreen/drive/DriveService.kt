@@ -87,6 +87,14 @@ class DriveService : Service() {
         startGps()
         tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (_: Exception) { null }
         RoadInfo.onCameraAlert = { tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 700) }
+        // Over the limit near a camera: a quicker double beep.
+        RoadInfo.onSpeedingAlert = {
+            scope.launch {
+                tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
+                delay(350)
+                tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
+            }
+        }
 
         scope.launch {
             combine(Drive.appVisible, Drive.speedKmh, RoadInfo.state) { visible, speed, road -> Triple(visible, speed, road) }
@@ -147,6 +155,7 @@ class DriveService : Service() {
         panel?.hide()
         panel = null
         RoadInfo.onCameraAlert = null
+        RoadInfo.onSpeedingAlert = null
         tone?.release()
         scope.cancel()
         super.onDestroy()

@@ -241,6 +241,7 @@ class MainActivity : ComponentActivity() {
                     onEnd = { GoogleNav.stop(); navTarget = null },
                     onRetry = { navTarget?.let { startInAppNav(it) } },
                     onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; launchNavigation(it) } },
+                    road = road,
                 ) }
             } else if (page == Page.HOME) {
                 PhotoHomeScreen(

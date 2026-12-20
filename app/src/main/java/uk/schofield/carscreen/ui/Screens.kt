@@ -252,8 +252,8 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                limit?.let { LimitSign(it) }
-                road.cameraAheadM?.let { CameraBanner(it) }
+                limit?.let { LimitSign(it, flashing = road.overNearCamera) }
+                road.cameraAheadM?.let { CameraBanner(it, warnM = road.cameraWarnM, over = road.overNearCamera, limitShown = limit) }
                 Spacer(Modifier.weight(1f))
                 if (prefs.gaugeStyle == GaugeStyle.CLASSIC) FuelBar(dash.fuelPct, Modifier.width(180.dp))
             }
@@ -271,10 +271,12 @@ fun NavigatingScreen(
     onEnd: () -> Unit,
     onRetry: () -> Unit,
     onGoogleMaps: () -> Unit,
+    road: RoadState = RoadState(),
 ) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
     val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
+    val limitShown = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
 
     Column(Modifier.fillMaxSize().background(p.bg)) {
         Row(
@@ -307,6 +309,16 @@ fun NavigatingScreen(
         ) {
             Box(Modifier.weight(1.8f).fillMaxHeight()) {
                 NavPanel(Modifier.fillMaxSize())
+                // Speed camera warning over the route, below Google's turn banner.
+                road.cameraAheadM?.let {
+                    CameraBanner(
+                        it,
+                        Modifier.align(Alignment.TopCenter).padding(top = 120.dp),
+                        warnM = road.cameraWarnM,
+                        over = road.overNearCamera,
+                        limitShown = limitShown,
+                    )
+                }
                 if (nav.status == NavStatus.FAILED) {
                     Column(
                         Modifier.align(Alignment.Center)
@@ -470,8 +482,8 @@ private fun MapArea(
             Modifier.align(Alignment.BottomStart).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            road.cameraAheadM?.let { CameraBanner(it) }
-            limit?.let { LimitSign(it) }
+            road.cameraAheadM?.let { CameraBanner(it, warnM = road.cameraWarnM, over = road.overNearCamera, limitShown = limit) }
+            limit?.let { LimitSign(it, flashing = road.overNearCamera) }
         }
         extra()
     }

@@ -48,12 +48,24 @@ class FloatingPanel(private val context: Context) {
         setTextColor(orange)
     }
     private val limitSign = LimitSignView(context)
+    private val cameraBg = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#D0021B")) }
+    private var flashOn = false
+    private var flashing = false
+    private val flasher = object : Runnable {
+        override fun run() {
+            if (!flashing) return
+            flashOn = !flashOn
+            cameraBg.setColor(if (flashOn) Color.parseColor("#FF2A14") else Color.parseColor("#D0021B"))
+            limitSign.flash = flashOn
+            root.postDelayed(this, 330)
+        }
+    }
     private val cameraText = TextView(context).apply {
-        textSize = 15f
+        textSize = 20f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
-        setPadding(dp(10), dp(6), dp(10), dp(6))
-        background = GradientDrawable().apply { setColor(red); cornerRadius = dp(8).toFloat() }
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = cameraBg
         visibility = View.GONE
     }
 
@@ -143,6 +155,7 @@ class FloatingPanel(private val context: Context) {
     }
 
     fun hide() {
+        setFlashing(false)
         if (!shown) return
         try { wm.removeView(root) } catch (_: Exception) {}
         shown = false
@@ -159,11 +172,22 @@ class FloatingPanel(private val context: Context) {
         limitSign.visibility = if (limit != null) View.VISIBLE else View.GONE
         val cam = road.cameraAheadM
         if (cam != null) {
-            cameraText.text = "CAMERA  $cam m"
+            cameraText.text = if (road.overNearCamera) "SLOW DOWN  $cam m" else "CAMERA  $cam m"
             cameraText.visibility = View.VISIBLE
         } else {
             cameraText.visibility = View.GONE
         }
+        setFlashing(cam != null && road.overNearCamera)
+    }
+
+    private fun setFlashing(on: Boolean) {
+        if (on == flashing) return
+        flashing = on
+        root.removeCallbacks(flasher)
+        flashOn = false
+        cameraBg.setColor(Color.parseColor("#D0021B"))
+        limitSign.flash = false
+        if (on) root.post(flasher)
     }
 }
 
@@ -172,6 +196,12 @@ class FloatingPanel(private val context: Context) {
 class LimitSignView(context: Context) : View(context) {
     var limit: Int? = null
         set(v) { field = v; invalidate() }
+
+    /** Flashes red (white number) when you're over the limit near a camera. */
+    var flash: Boolean = false
+        set(v) { field = v; invalidate() }
+
+    private val flashRed = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF2A14") }
 
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D0021B"); style = Paint.Style.STROKE }
@@ -187,10 +217,11 @@ class LimitSignView(context: Context) : View(context) {
         val cx = width / 2f
         val cy = height / 2f
         val ringW = size * 0.12f
-        canvas.drawCircle(cx, cy, size / 2f, white)
+        canvas.drawCircle(cx, cy, size / 2f, if (flash) flashRed else white)
         ring.strokeWidth = ringW
         canvas.drawCircle(cx, cy, size / 2f - ringW / 2f, ring)
         text.textSize = size * (if (l >= 100) 0.34f else 0.42f)
+        text.color = if (flash) Color.WHITE else Color.BLACK
         canvas.drawText(l.toString(), cx, cy - (text.descent() + text.ascent()) / 2f, text)
     }
 }

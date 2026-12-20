@@ -7,6 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -157,33 +161,91 @@ private fun AddressDialog(title: String, initial: String, onSave: (String) -> Un
 
 /** Round UK speed-limit sign. */
 @Composable
-fun LimitSign(limit: Int, size: Dp = 72.dp, modifier: Modifier = Modifier) {
+fun LimitSign(limit: Int, size: Dp = 72.dp, modifier: Modifier = Modifier, flashing: Boolean = false) {
+    val flash = rememberFlash(flashing)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val r = this.size.minDimension / 2f
             val ring = r * 0.24f
-            drawCircle(Color.White, r)
+            drawCircle(if (flash) Color(0xFFFF2A14) else Color.White, r)
             drawCircle(Color(0xFFD0021B), r - ring / 2f, Offset(r, r), style = Stroke(width = ring))
         }
         Text(
             limit.toString(),
-            color = Color.Black,
+            color = if (flash) Color.White else Color.Black,
             fontWeight = FontWeight.Bold,
             fontSize = (size.value * if (limit >= 100) 0.32f else 0.4f).sp,
         )
     }
 }
 
-/** Red banner when a speed camera is ahead. */
+/**
+ * Speed camera warning: a big red banner with the distance and a bar that empties as you close in.
+ * If you're over the limit near the camera it flashes and says SLOW DOWN.
+ */
 @Composable
-fun CameraBanner(metres: Int, modifier: Modifier = Modifier) {
-    Box(
+fun CameraBanner(
+    metres: Int,
+    modifier: Modifier = Modifier,
+    warnM: Int = 400,
+    over: Boolean = false,
+    limitShown: Int? = null,
+) {
+    val flash = rememberFlash(over)
+    val bg = if (over && flash) Color(0xFFFF2A14) else Color(0xFFD0021B)
+    val left = (metres.toFloat() / warnM.coerceAtLeast(1)).coerceIn(0f, 1f)
+    Column(
         modifier
-            .background(Color(0xFFD0021B), RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .widthIn(min = 260.dp)
+            .background(bg, RoundedCornerShape(14.dp))
+            .border(2.dp, Color.White.copy(alpha = if (over) 0.9f else 0.35f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("CAMERA  $metres m", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CameraIcon(Modifier.size(34.dp))
+            Column {
+                Text(
+                    if (over) "SLOW DOWN" else "SPEED CAMERA",
+                    color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (over && limitShown != null) "$metres m  ·  limit $limitShown" else "$metres m",
+                    color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        // Countdown bar: full when the warning starts, empty at the camera.
+        Box(Modifier.fillMaxWidth().height(8.dp).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(4.dp))) {
+            Box(Modifier.fillMaxWidth(left).height(8.dp).background(Color.White, RoundedCornerShape(4.dp)))
+        }
     }
+}
+
+/** A simple camera drawn in code: body, lens and the flash box on top. */
+@Composable
+private fun CameraIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRoundRect(Color.White, topLeft = Offset(w * 0.08f, h * 0.30f), size = androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.56f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f))
+        drawRect(Color.White, topLeft = Offset(w * 0.30f, h * 0.16f), size = androidx.compose.ui.geometry.Size(w * 0.26f, h * 0.16f))
+        drawCircle(Color(0xFFD0021B), radius = w * 0.17f, center = Offset(w * 0.5f, h * 0.58f))
+        drawCircle(Color.White, radius = w * 0.08f, center = Offset(w * 0.5f, h * 0.58f))
+    }
+}
+
+/** True/false flipping about three times a second while [on]; always false when off. */
+@Composable
+fun rememberFlash(on: Boolean): Boolean {
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(on) {
+        flash = false
+        while (on) { delay(330); flash = !flash }
+        flash = false
+    }
+    return flash
 }
 
 /** One-tap favourite stations along the bottom of the driving screen. Tap the playing one to stop. */

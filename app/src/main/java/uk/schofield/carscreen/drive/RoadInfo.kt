@@ -18,10 +18,16 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Speed limit of the road you're on, and the nearest speed camera ahead. */
+/**
+ * Speed limit of the road you're on, and the nearest speed camera ahead.
+ * [cameraWarnM] is where the warning started (400 m in town, 800 m on 50 mph+ roads), so the
+ * countdown bar can empty from it; [overNearCamera] is true while you're over the limit near one.
+ */
 data class RoadState(
     val limitMph: Int? = null,
     val cameraAheadM: Int? = null,
+    val cameraWarnM: Int = 400,
+    val overNearCamera: Boolean = false,
 )
 
 /**
@@ -39,6 +45,9 @@ object RoadInfo {
     /** Called once per camera as you approach it, for the chime. */
     var onCameraAlert: (() -> Unit)? = null
 
+    /** Called once per camera if you're over the limit as you approach it, for the second chime. */
+    var onSpeedingAlert: (() -> Unit)? = null
+
     @Volatile private var ways: List<Way> = emptyList()
     @Volatile private var cameras: List<Camera> = emptyList()
     private var fetchLat = Double.NaN
@@ -47,11 +56,16 @@ object RoadInfo {
     @Volatile private var fetching = false
     private var lastMatchAt = 0L
     private val alerted = mutableSetOf<Long>()
+    private val speedingAlerted = mutableSetOf<Long>()
 
-    private const val RADIUS_M = 1200
+    // Fetch 1.6 km around you and refresh every 700 m, so at least 900 m ahead is always known
+    // (enough for the 800 m warning on fast roads).
+    private const val RADIUS_M = 1600
     private const val REFETCH_AFTER_M = 700.0
     private const val MATCH_WITHIN_M = 30.0
-    private const val CAMERA_WARN_M = 400.0
+    private const val CAMERA_WARN_TOWN_M = 400.0
+    private const val CAMERA_WARN_FAST_M = 800.0
+    private const val FAST_ROAD_MPH = 50
 
     fun onLocation(loc: Location, scope: CoroutineScope) {
         maybeFetch(loc, scope)
@@ -87,22 +101,29 @@ object RoadInfo {
             limit = null
         }
 
-        // Nearest camera ahead.
+        // Nearest camera ahead. Warn from 400 m in town, 800 m on 50 mph+ roads.
+        val warnM = if ((limit ?: 0) >= FAST_ROAD_MPH) CAMERA_WARN_FAST_M else CAMERA_WARN_TOWN_M
+        val speedMph = if (loc.hasSpeed()) loc.speed * 2.2369363 else null
+        val over = limit != null && speedMph != null && speedMph > limit + 1
         var aheadM: Double? = null
+        var aheadId: Long? = null
         for (c in cameras) {
             val d = metres(loc.latitude, loc.longitude, c.lat, c.lon)
-            if (d > 800) alerted.remove(c.id)
-            if (heading == null || d > 500) continue
+            if (d > CAMERA_WARN_FAST_M + 400) { alerted.remove(c.id); speedingAlerted.remove(c.id) }
+            if (heading == null || d > warnM) continue
             var diff = abs(bearing(loc.latitude, loc.longitude, c.lat, c.lon) - heading) % 360.0
             if (diff > 180) diff = 360 - diff
             if (diff > 35) continue
-            if (aheadM == null || d < aheadM) aheadM = d
-            if (d < CAMERA_WARN_M && alerted.add(c.id)) onCameraAlert?.invoke()
+            if (aheadM == null || d < aheadM) { aheadM = d; aheadId = c.id }
+            if (alerted.add(c.id)) onCameraAlert?.invoke()
         }
+        if (aheadId != null && over && speedingAlerted.add(aheadId)) onSpeedingAlert?.invoke()
 
         _state.value = RoadState(
             limitMph = limit,
             cameraAheadM = aheadM?.let { ((it / 10).roundToInt() * 10) },
+            cameraWarnM = warnM.toInt(),
+            overNearCamera = aheadM != null && over,
         )
     }
 

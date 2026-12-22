@@ -10,9 +10,6 @@ import kotlin.math.roundToInt
  * and its "full" about 76%.
  */
 object Fuel {
-    /** A rise this big between two readings means the tank was filled. */
-    private const val FILL_JUMP = 10f
-
     fun calibrated(raw: Double?, prefs: Prefs): Double? {
         raw ?: return null
         val span = prefs.fuelFullRaw - prefs.fuelEmptyRaw
@@ -21,13 +18,6 @@ object Fuel {
     }
 
     fun litresLeft(pct: Double?, prefs: Prefs): Int? = pct?.let { (it / 100.0 * prefs.tankLitres).roundToInt() }
-
-    /** Call with each new reading from the car; remembers the level from before a fill-up. */
-    fun noteReading(raw: Double, prefs: Prefs) {
-        val last = prefs.fuelLastRaw
-        if (last >= 0f && raw - last >= FILL_JUMP) prefs.fuelBeforeFillRaw = last
-        prefs.fuelLastRaw = raw.toFloat()
-    }
 
     /**
      * "Brimmed it" with [litres] put in. The car's reading now becomes full, and the reading

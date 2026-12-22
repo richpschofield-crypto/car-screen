@@ -204,7 +204,24 @@ class MainActivity : ComponentActivity() {
             while (true) { now = clock(); gps.expireIfStale(); delay(1000) }
         }
 
-        LaunchedEffect(live.fuelPct) { live.fuelPct?.let { Fuel.noteReading(it, prefs) } }
+        // Once a second, steady the fuel reading so hills and bends don't swing the gauge.
+        var fuelLevel by remember { mutableStateOf<Double?>(null) }
+        LaunchedEffect(Unit) {
+            val smoother = FuelSmoother(prefs.fuelLastRaw.takeIf { it >= 0f }?.toDouble())
+            var ticks = 0
+            while (true) {
+                val raw = obd.live.value.fuelPct
+                if (obd.status.value == PlugStatus.CONNECTED && raw != null) {
+                    val kmh = obd.live.value.speedKmh ?: gps.kmh.value ?: 0.0
+                    val beforeFill = smoother.sample(raw, moving = kmh > 1.0)
+                    fuelLevel = smoother.level
+                    if (beforeFill != null) prefs.fuelBeforeFillRaw = beforeFill.toFloat()
+                    // Remember the level every so often, so the gauge starts from it next time.
+                    if (beforeFill != null || ticks++ % 15 == 0) smoother.level?.let { prefs.fuelLastRaw = it.toFloat() }
+                } else smoother.pause()
+                delay(1000)
+            }
+        }
 
         val dash = run {
             val obdSpeed = if (status == PlugStatus.CONNECTED) live.speedKmh else null
@@ -214,7 +231,7 @@ class MainActivity : ComponentActivity() {
                 rpm = if (status == PlugStatus.CONNECTED) live.rpm else null,
                 speedKmh = obdSpeed ?: gpsKmh,
                 speedFromGps = obdSpeed == null,
-                fuelPct = if (status == PlugStatus.CONNECTED) Fuel.calibrated(live.fuelPct, prefs) else null,
+                fuelPct = if (status == PlugStatus.CONNECTED) Fuel.calibrated(fuelLevel, prefs) else null,
                 coolantC = if (status == PlugStatus.CONNECTED) live.coolantC else null,
                 outsideC = if (status == PlugStatus.CONNECTED) live.outsideC else null,
                 volts = if (status == PlugStatus.CONNECTED) live.volts else null,
@@ -283,7 +300,7 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     status = status,
                     fuelSupported = obd.fuelSupported(),
-                    fuelRaw = if (status == PlugStatus.CONNECTED) live.fuelPct else null,
+                    fuelRaw = if (status == PlugStatus.CONNECTED) fuelLevel else null,
                     version = versionName(),
                     onBack = { page = mainPage },
                     onFindPlug = { obd.findPlugs(); page = Page.PLUG_PICKER },

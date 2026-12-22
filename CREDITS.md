@@ -10,6 +10,12 @@ Licensed under Creative Commons Attribution-ShareAlike 2.0 (https://creativecomm
 Changes: the sky, light, season and time of day were altered and the image was widened. These adapted
 pictures are shared under the same licence, CC BY-SA 2.0.
 
+## Speed cameras and speed limits
+
+Speed camera positions (`cameras.csv`, attached to each release) and speed limits are from OpenStreetMap,
+© OpenStreetMap contributors, available under the Open Database Licence (https://www.openstreetmap.org/copyright).
+UK extract by Geofabrik (https://download.geofabrik.de).
+
 ## Turn arrows
 
 The direction arrows (`app/src/main/res/drawable-nodpi/nav_*.png`) are from Google's Navigation SDK sample app,

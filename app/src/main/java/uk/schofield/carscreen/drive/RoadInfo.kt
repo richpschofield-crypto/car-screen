@@ -1,5 +1,6 @@
 package uk.schofield.carscreen.drive
 
+import android.content.Context
 import android.location.Location
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
@@ -33,8 +34,9 @@ data class RoadState(
 )
 
 /**
- * Looks up speed limits and speed cameras from OpenStreetMap's road data (Overpass service),
- * fetching the roads around you about once a kilometre and matching your GPS position to them.
+ * Speed cameras come from the UK list stored in the app. Speed limits (and any newer cameras) come from
+ * OpenStreetMap's road data (Overpass service), fetching the roads around you about once a kilometre
+ * and matching your GPS position to them.
  */
 object RoadInfo {
 
@@ -52,6 +54,8 @@ object RoadInfo {
 
     @Volatile private var ways: List<Way> = emptyList()
     @Volatile private var cameras: List<Camera> = emptyList()
+    /** The UK list that comes with the app, so camera warnings need no signal. */
+    @Volatile private var stored: List<Camera> = emptyList()
     private var fetchLat = Double.NaN
     private var fetchLon = Double.NaN
     private var lastFetchAt = 0L
@@ -75,6 +79,28 @@ object RoadInfo {
     private const val CAMERA_WARN_TOWN_M = 200.0
     private const val CAMERA_WARN_FAST_M = 400.0
     private const val FAST_ROAD_MPH = 50
+
+    /** Read the UK speed cameras packed into the app (made from OpenStreetMap when the app is built). */
+    fun loadStoredCameras(context: Context, scope: CoroutineScope) {
+        if (stored.isNotEmpty()) return
+        scope.launch {
+            val list = withContext(Dispatchers.IO) {
+                try {
+                    context.assets.open("cameras.csv").bufferedReader().useLines { lines ->
+                        lines.mapNotNull { line ->
+                            val f = line.split(',')
+                            val id = f.getOrNull(0)?.toLongOrNull()
+                            val lat = f.getOrNull(1)?.toDoubleOrNull()
+                            val lon = f.getOrNull(2)?.toDoubleOrNull()
+                            if (id != null && lat != null && lon != null) Camera(id, lat, lon) else null
+                        }.toList()
+                    }
+                } catch (_: Exception) { emptyList() }
+            }
+            stored = list
+            if (cameras.isEmpty()) cameras = list
+        }
+    }
 
     fun onLocation(loc: Location, scope: CoroutineScope) {
         maybeFetch(loc, scope)
@@ -135,7 +161,7 @@ object RoadInfo {
             cameraAheadM = aheadM?.let { ((it / 10).roundToInt() * 10) },
             cameraWarnM = warnM.toInt(),
             overNearCamera = aheadM != null && over,
-            dataMissing = failures > 0 && (fetchLat.isNaN() ||
+            dataMissing = stored.isEmpty() && failures > 0 && (fetchLat.isNaN() ||
                 metres(loc.latitude, loc.longitude, fetchLat, fetchLon) > COVERED_M),
         )
     }
@@ -223,7 +249,10 @@ object RoadInfo {
             }
         }
         ways = newWays
-        cameras = newCams
+        // Add anything newer from the server to the stored list.
+        val known = stored
+        val ids = known.mapTo(HashSet()) { it.id }
+        cameras = known + newCams.filter { it.id !in ids }
     }
 
     /** UK limits as mapped in OpenStreetMap. Unknown roads show no limit rather than a guess. */

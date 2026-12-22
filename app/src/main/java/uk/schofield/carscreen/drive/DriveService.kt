@@ -95,6 +95,7 @@ class DriveService : Service() {
         super.onCreate()
         goForeground()
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        RoadInfo.loadStoredCameras(applicationContext, scope)
         startGps()
         tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (_: Exception) { null }
         RoadInfo.onCameraAlert = { tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 700) }

@@ -3,3 +3,6 @@ build/
 local.properties
 .idea/
 *.iml
+
+camera-list/
+app/src/main/assets/cameras.csv

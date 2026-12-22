@@ -23,6 +23,44 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      # The UK speed cameras stored in the app, from OpenStreetMap's bulk UK download (about 2 GB),
+      # fetched at most once a week. If the download fails, last time's list is used.
+      - name: Work out the week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse this week's camera list
+        id: cams
+        uses: actions/cache@v4
+        with:
+          path: camera-list
+          key: uk-cameras-${{ steps.week.outputs.week }}
+          restore-keys: uk-cameras-
+
+      - name: Get the UK speed cameras
+        if: steps.cams.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p camera-list
+          (
+            set -e
+            sudo apt-get update -q && sudo apt-get install -yq osmium-tool
+            base=https://download.geofabrik.de/europe
+            curl -fsSL --retry 3 -o uk.osm.pbf $base/united-kingdom-latest.osm.pbf ||
+              curl -fsSL --retry 3 -o uk.osm.pbf $base/great-britain-latest.osm.pbf
+            osmium tags-filter -R uk.osm.pbf n/highway=speed_camera -o cams.opl
+            python3 scripts/cameras.py cams.opl camera-list/new.csv
+            mv camera-list/new.csv camera-list/cameras.csv
+          ) || echo "::warning::Couldn't refresh the camera list, using the last one"
+          rm -f uk.osm.pbf cams.opl
+
+      - name: Put the camera list in the app
+        run: |
+          n=$(wc -l < camera-list/cameras.csv)
+          echo "::notice::$n UK speed cameras stored in the app"
+          test "$n" -ge 1000
+          mkdir -p app/src/main/assets
+          cp camera-list/cameras.csv app/src/main/assets/cameras.csv
+
       - name: Build the app
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -60,5 +98,7 @@ jobs:
           tag_name: v1.${{ github.run_number }}
           name: Car Screen 1.${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
-          files: CarScreen.apk
+          files: |
+            CarScreen.apk
+            camera-list/cameras.csv
           make_latest: "true"

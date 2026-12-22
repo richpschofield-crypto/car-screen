@@ -368,7 +368,7 @@ class MainActivity : ComponentActivity() {
             if (onMain) mediaOpen?.let { service ->
                 Box(
                     Modifier.fillMaxSize().padding(
-                        top = if (navigating) 0.dp else 84.dp,
+                        top = if (navigating) 0.dp else 66.dp,
                         bottom = if (navigating) 16.dp else 0.dp,
                         end = if (!navigating) 0.dp else if (prefs.navFullMap) 104.dp else 16.dp,
                     ),

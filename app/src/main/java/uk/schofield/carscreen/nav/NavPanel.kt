@@ -63,7 +63,7 @@ private class NavHolder(context: Context, racing: Boolean) {
 
 /** Google's turn-by-turn map, with turn banners in Car Screen's orange and black. */
 @Composable
-fun NavPanel(modifier: Modifier = Modifier) {
+fun NavPanel(modifier: Modifier = Modifier, ownDirections: Boolean = false) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -98,9 +98,15 @@ fun NavPanel(modifier: Modifier = Modifier) {
                     .headerNextStepTextSize(14f)
             )
             if (p.racing) holder.view.setForceNightMode(com.google.android.libraries.navigation.ForceNightMode.FORCE_NIGHT)
-            holder.view.setSpeedometerEnabled(true)
+            // Google's speedometer only showed km/h here; Car Screen shows its own speed instead.
+            holder.view.setSpeedometerEnabled(false)
             holder.view.setSpeedLimitIconEnabled(true)
         } catch (_: Exception) {}
+    }
+
+    // Google's big direction box is hidden only while Car Screen's slim strip has live directions to show.
+    LaunchedEffect(holder, ownDirections) {
+        try { holder.view.setHeaderEnabled(!ownDirections) } catch (_: Exception) {}
     }
 
     // Racing look: hide Google's flashing location dot and draw the silver Astra instead,

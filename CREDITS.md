@@ -10,6 +10,12 @@ Licensed under Creative Commons Attribution-ShareAlike 2.0 (https://creativecomm
 Changes: the sky, light, season and time of day were altered and the image was widened. These adapted
 pictures are shared under the same licence, CC BY-SA 2.0.
 
+## Turn arrows
+
+The direction arrows (`app/src/main/res/drawable-nodpi/nav_*.png`) are from Google's Navigation SDK sample app,
+Copyright Google LLC, licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0):
+https://github.com/googlemaps-samples/android-navigation-samples
+
 ## Other artwork
 
 The car photos, app icons and start-up animation were made for this app.

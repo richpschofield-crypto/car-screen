@@ -33,12 +33,13 @@ object GoogleNav {
 
     /** Get Google's navigator, showing Google's one-off terms screen the first time. */
     private fun withNavigator(activity: Activity, ready: (Navigator) -> Unit) {
-        navigator?.let { ready(it); return }
+        navigator?.let { TurnFeed.register(activity, it); ready(it); return }
         NavigationApi.getNavigator(activity, object : NavigationApi.NavigatorListener {
             override fun onNavigatorReady(nav: Navigator) {
                 navigator = nav
                 nav.setAudioGuidance(Navigator.AudioGuidance.SILENT)
                 listenForSnappedLocation(activity)
+                TurnFeed.register(activity, nav)
                 if (!arrivalAdded) {
                     nav.addArrivalListener {
                         nav.stopGuidance()
@@ -111,6 +112,7 @@ object GoogleNav {
             it.clearDestinations()
         }
         uk.schofield.carscreen.drive.Drive.setSnapped(null)
+        TurnFeed.clear()
         _state.value = NavState()
     }
 

@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import uk.schofield.carscreen.ColourMode
 import uk.schofield.carscreen.GaugeStyle
 import uk.schofield.carscreen.Layout
@@ -45,6 +48,9 @@ import uk.schofield.carscreen.map.MapPanel
 import uk.schofield.carscreen.nav.NavPanel
 import uk.schofield.carscreen.nav.NavState
 import uk.schofield.carscreen.nav.NavStatus
+import uk.schofield.carscreen.nav.SpeedBadge
+import uk.schofield.carscreen.nav.TurnFeed
+import uk.schofield.carscreen.nav.TurnStrip
 import uk.schofield.carscreen.obd.CarScan
 import uk.schofield.carscreen.obd.FoundDevice
 import uk.schofield.carscreen.obd.PlugStatus
@@ -278,6 +284,13 @@ fun NavigatingScreen(
     val speedShown = dash.speedKmh?.let { if (prefs.unit == SpeedUnit.MPH) it / 1.609344 else it }?.let { Math.round(it).toInt() }
     val limitShown = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
 
+    // The slim direction strip shows only while Google's live directions keep arriving; otherwise Google's box returns.
+    val turn by TurnFeed.turn.collectAsState()
+    val feedLive by produceState(TurnFeed.isLive(), turn) {
+        while (true) { value = TurnFeed.isLive(); delay(1000) }
+    }
+    val showStrip = nav.status == NavStatus.GUIDING && feedLive && turn != null
+
     Column(Modifier.fillMaxSize().background(p.bg)) {
         Row(
             Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
@@ -309,7 +322,12 @@ fun NavigatingScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Box(Modifier.weight(1.8f).fillMaxHeight()) {
-                NavPanel(Modifier.fillMaxSize())
+                NavPanel(Modifier.fillMaxSize(), ownDirections = showStrip)
+                turn?.takeIf { showStrip }?.let {
+                    TurnStrip(it, miles = prefs.unit == SpeedUnit.MPH, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+                }
+                // With the dials hidden, a small speed readout under Google's compass.
+                if (prefs.navFullMap) SpeedBadge(speedShown, unitLabel, Modifier.align(Alignment.TopEnd).padding(top = 88.dp, end = 12.dp))
                 if (nav.status == NavStatus.FAILED) {
                     Column(
                         Modifier.align(Alignment.Center)

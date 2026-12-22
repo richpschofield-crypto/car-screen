@@ -60,6 +60,10 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <service
+            android:name=".nav.TurnFeedService"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="uk.schofield.carscreen.files"

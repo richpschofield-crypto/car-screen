@@ -80,6 +80,47 @@ fun TurnStrip(turn: TurnInfo, miles: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+/** Time left, distance left and arrival time on one line, all the same size, to match the direction strip. */
+@Composable
+fun TripStrip(trip: TripInfo, miles: Boolean, modifier: Modifier = Modifier) {
+    val arrive = java.time.LocalTime.now().plusSeconds(trip.seconds.toLong())
+    Row(
+        modifier
+            .height(44.dp)
+            .background(stripBg, stripShape)
+            .border(1.dp, stripEdge, stripShape)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TripText(timeText(trip.seconds), orange)
+        TripDivider()
+        TripText(distanceText(trip.metres, miles), Color.White)
+        TripDivider()
+        TripText("%02d:%02d".format(java.util.Locale.UK, arrive.hour, arrive.minute), Color.White)
+    }
+}
+
+@Composable
+private fun TripText(text: String, colour: Color) {
+    Text(text, color = colour, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+}
+
+@Composable
+private fun TripDivider() {
+    Box(Modifier.width(1.dp).height(24.dp).background(stripEdge))
+}
+
+internal fun timeText(seconds: Int): String {
+    val mins = Math.round(seconds.coerceAtLeast(0) / 60.0).toInt()
+    return when {
+        mins < 1 -> "1 min"
+        mins < 60 -> "$mins min"
+        mins % 60 == 0 -> "${mins / 60} hr"
+        else -> "${mins / 60} hr ${mins % 60} min"
+    }
+}
+
 /** Your speed in a small circle, for the full map (Google's own one only showed km/h). */
 @Composable
 fun SpeedBadge(speed: Int?, unit: String, modifier: Modifier = Modifier) {

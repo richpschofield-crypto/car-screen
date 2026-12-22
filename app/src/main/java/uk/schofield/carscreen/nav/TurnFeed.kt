@@ -23,6 +23,9 @@ import uk.schofield.carscreen.drive.Drive
 /** One lane at the coming junction: its arrow, and whether it's a lane you want. */
 data class LaneHint(val icon: Int, val wanted: Boolean)
 
+/** What's left of the whole trip. */
+data class TripInfo(val seconds: Int, val metres: Int)
+
 /** What the slim direction strip shows. */
 data class TurnInfo(
     val rerouting: Boolean = false,
@@ -31,6 +34,7 @@ data class TurnInfo(
     val road: String = "",
     val thenIcon: Int? = null,
     val lanes: List<LaneHint> = emptyList(),
+    val trip: TripInfo? = null,
 )
 
 /** Google's live turn-by-turn directions, used to draw Car Screen's own slim strip. */
@@ -66,7 +70,8 @@ object TurnFeed {
     internal fun onInfo(info: NavInfo?) {
         lastAt = SystemClock.elapsedRealtime()
         _turn.value = if (info == null) null else when (info.navState) {
-            FeedState.REROUTING -> TurnInfo(rerouting = true)
+            // Keep the last trip figures while a new route is found, so the bottom strip doesn't blink.
+            FeedState.REROUTING -> TurnInfo(rerouting = true, trip = _turn.value?.trip)
             FeedState.ENROUTE -> info.currentStep?.let { describe(info, it) }
             else -> null
         }
@@ -77,7 +82,10 @@ object TurnFeed {
         val next = info.remainingSteps?.firstOrNull()
         val nextGap = next?.distanceFromPrevStepMeters
         val near = metres != null && metres <= NEAR_M
+        val secondsLeft = info.timeToFinalDestinationSeconds
+        val metresLeft = info.distanceToFinalDestinationMeters
         return TurnInfo(
+            trip = if (secondsLeft != null && metresLeft != null) TripInfo(secondsLeft, metresLeft) else null,
             icon = turnIcon(step.maneuver),
             metres = metres,
             road = label(step),

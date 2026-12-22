@@ -63,7 +63,7 @@ private class NavHolder(context: Context, racing: Boolean) {
 
 /** Google's turn-by-turn map, with turn banners in Car Screen's orange and black. */
 @Composable
-fun NavPanel(modifier: Modifier = Modifier, ownDirections: Boolean = false) {
+fun NavPanel(modifier: Modifier = Modifier, ownDirections: Boolean = false, ownTrip: Boolean = false) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -107,6 +107,10 @@ fun NavPanel(modifier: Modifier = Modifier, ownDirections: Boolean = false) {
     // Google's big direction box is hidden only while Car Screen's slim strip has live directions to show.
     LaunchedEffect(holder, ownDirections) {
         try { holder.view.setHeaderEnabled(!ownDirections) } catch (_: Exception) {}
+    }
+    // The same for Google's time and distance box at the bottom.
+    LaunchedEffect(holder, ownTrip) {
+        try { holder.view.setEtaCardEnabled(!ownTrip) } catch (_: Exception) {}
     }
 
     // Racing look: hide Google's flashing location dot and draw the silver Astra instead,

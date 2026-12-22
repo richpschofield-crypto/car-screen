@@ -49,6 +49,7 @@ import uk.schofield.carscreen.nav.NavPanel
 import uk.schofield.carscreen.nav.NavState
 import uk.schofield.carscreen.nav.NavStatus
 import uk.schofield.carscreen.nav.SpeedBadge
+import uk.schofield.carscreen.nav.TripStrip
 import uk.schofield.carscreen.nav.TurnFeed
 import uk.schofield.carscreen.nav.TurnStrip
 import uk.schofield.carscreen.obd.CarScan
@@ -322,7 +323,12 @@ fun NavigatingScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Box(Modifier.weight(1.8f).fillMaxHeight()) {
-                NavPanel(Modifier.fillMaxSize(), ownDirections = showStrip)
+                val trip = turn?.trip?.takeIf { showStrip }
+                NavPanel(Modifier.fillMaxSize(), ownDirections = showStrip, ownTrip = trip != null)
+                // Set in from the corner so Google's logo and speed limit sign stay clear.
+                trip?.let {
+                    TripStrip(it, miles = prefs.unit == SpeedUnit.MPH, modifier = Modifier.align(Alignment.BottomStart).padding(start = 120.dp, bottom = 10.dp))
+                }
                 turn?.takeIf { showStrip }?.let {
                     TurnStrip(it, miles = prefs.unit == SpeedUnit.MPH, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
                 }

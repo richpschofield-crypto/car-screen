@@ -174,6 +174,9 @@ class FloatingPanel(private val context: Context) {
         if (cam != null) {
             cameraText.text = if (road.overNearCamera) "SLOW DOWN  $cam m" else "CAMERA  $cam m"
             cameraText.visibility = View.VISIBLE
+        } else if (road.dataMissing) {
+            cameraText.text = "NO CAMERA DATA"
+            cameraText.visibility = View.VISIBLE
         } else {
             cameraText.visibility = View.GONE
         }

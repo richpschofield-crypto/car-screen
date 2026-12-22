@@ -7,14 +7,16 @@ import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.GoogleMapOptions
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapColorScheme
 import com.google.android.gms.maps.model.Marker
 import com.google.android.libraries.navigation.NavigationView
 
 /**
  * The Racing look's map style lives in Google Cloud (Car Screen project, map ID
  * "Car Screen Racing"): black land, dark blue water and orange roads, set as the
- * map ID's dark-mode style. The Racing look always forces night, so that style is
- * what shows on both the glance map and the navigation map.
+ * map ID's dark-mode style. Google picks dark mode two different ways: "force night" while a
+ * route is running, and the map's own colour scheme when it isn't (which otherwise follows the
+ * tablet's light/dark setting and shows the standard map). The Racing look sets both.
  */
 object RacingMap {
     const val MAP_ID = "58b980fec25bf1d396171885"
@@ -22,14 +24,29 @@ object RacingMap {
     /** A navigation view using the Racing map ID, or Google's standard look otherwise. */
     fun view(context: Context, racing: Boolean): NavigationView =
         if (racing) {
-            try { NavigationView(context, GoogleMapOptions().mapId(MAP_ID)) } catch (_: Exception) { NavigationView(context) }
+            try { NavigationView(context, GoogleMapOptions().mapId(MAP_ID).mapColorScheme(MapColorScheme.DARK)) } catch (_: Exception) { NavigationView(context) }
         } else NavigationView(context)
+
+    /** Keep the map in dark mode, where the Racing style lives, whether or not a route is running. */
+    fun keepDark(map: GoogleMap) {
+        try { map.setMapColorScheme(MapColorScheme.DARK) } catch (_: Exception) {}
+    }
+
+    /** The point [metres] from [pos] in the direction [bearing] (flat-earth, fine over short distances). */
+    private fun ahead(pos: LatLng, bearing: Float, metres: Double): LatLng {
+        if (metres == 0.0) return pos
+        val b = Math.toRadians(bearing.toDouble())
+        return LatLng(
+            pos.latitude + metres * Math.cos(b) / 110_540.0,
+            pos.longitude + metres * Math.sin(b) / (111_320.0 * Math.cos(Math.toRadians(pos.latitude))),
+        )
+    }
 
     /**
      * Put the silver Astra at [loc], pointing the way you're driving, and (when [follow]) keep the
-     * tilted camera on it. Used instead of Google's blue dot, which is hidden in the Racing look.
+     * tilted camera on it, centred [aheadM] in front so the car sits lower on the screen. Used instead of Google's blue dot, which is hidden in the Racing look.
      */
-    fun place(map: GoogleMap, car: Marker?, loc: Location, follow: Boolean, initial: Boolean = false) {
+    fun place(map: GoogleMap, car: Marker?, loc: Location, follow: Boolean, initial: Boolean = false, aheadM: Double = 0.0) {
         try {
             val pos = LatLng(loc.latitude, loc.longitude)
             val moving = loc.hasBearing() && loc.hasSpeed() && loc.speed > 2f
@@ -37,7 +54,7 @@ object RacingMap {
             if (moving) car?.rotation = loc.bearing
             if (!follow) return
             val bearing = if (moving) loc.bearing else (car?.rotation ?: map.cameraPosition.bearing)
-            val camera = CameraPosition.Builder().target(pos).zoom(17f).bearing(bearing).tilt(50f).build()
+            val camera = CameraPosition.Builder().target(ahead(pos, bearing, aheadM)).zoom(17f).bearing(bearing).tilt(50f).build()
             if (initial) map.moveCamera(CameraUpdateFactory.newCameraPosition(camera))
             else map.animateCamera(CameraUpdateFactory.newCameraPosition(camera), 900, null)
         } catch (_: Exception) {}

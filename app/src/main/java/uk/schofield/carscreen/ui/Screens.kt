@@ -253,7 +253,7 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 limit?.let { LimitSign(it, flashing = road.overNearCamera) }
-                road.cameraAheadM?.let { CameraBanner(it, warnM = road.cameraWarnM, over = road.overNearCamera, limitShown = limit) }
+                if (road.dataMissing && road.cameraAheadM == null) NoCameraData()
                 Spacer(Modifier.weight(1f))
                 if (prefs.gaugeStyle == GaugeStyle.CLASSIC) FuelBar(dash.fuelPct, Modifier.width(180.dp))
             }
@@ -298,6 +298,7 @@ fun NavigatingScreen(
                 color = p.text, fontSize = 18.sp, maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
+            if (road.dataMissing) NoCameraData()
             ActionButton(if (prefs.navFullMap) "Show dials" else "Full map") { prefs.changeNavFullMap(!prefs.navFullMap) }
             ActionButton(if (nav.status == NavStatus.ARRIVED) "Done" else "End route", primary = true, onClick = onEnd)
         }
@@ -309,16 +310,6 @@ fun NavigatingScreen(
         ) {
             Box(Modifier.weight(1.8f).fillMaxHeight()) {
                 NavPanel(Modifier.fillMaxSize())
-                // Speed camera warning over the route, below Google's turn banner.
-                road.cameraAheadM?.let {
-                    CameraBanner(
-                        it,
-                        Modifier.align(Alignment.TopCenter).padding(top = 120.dp),
-                        warnM = road.cameraWarnM,
-                        over = road.overNearCamera,
-                        limitShown = limitShown,
-                    )
-                }
                 if (nav.status == NavStatus.FAILED) {
                     Column(
                         Modifier.align(Alignment.Center)
@@ -482,7 +473,7 @@ private fun MapArea(
             Modifier.align(Alignment.BottomStart).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            road.cameraAheadM?.let { CameraBanner(it, warnM = road.cameraWarnM, over = road.overNearCamera, limitShown = limit) }
+            if (road.dataMissing && road.cameraAheadM == null) NoCameraData()
             limit?.let { LimitSign(it, flashing = road.overNearCamera) }
         }
         extra()

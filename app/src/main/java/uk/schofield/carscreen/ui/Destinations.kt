@@ -179,46 +179,52 @@ fun LimitSign(limit: Int, size: Dp = 72.dp, modifier: Modifier = Modifier, flash
     }
 }
 
+/** Shown when camera data couldn't be fetched, so silence is never mistaken for "no cameras". */
+@Composable
+fun NoCameraData(modifier: Modifier = Modifier) {
+    Text(
+        "No camera data",
+        color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+            .background(Color(0xE61A0A04), RoundedCornerShape(10.dp))
+            .border(1.dp, Color(0xFFFFB020), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
 /**
- * Speed camera warning: a big red banner with the distance and a bar that empties as you close in.
- * If you're over the limit near the camera it flashes and says SLOW DOWN.
+ * Speed camera warning: a red strip across the very top of the screen, with the distance and a bar
+ * that empties as you close in. If you're over the limit near the camera it flashes and says SLOW DOWN.
  */
 @Composable
 fun CameraBanner(
     metres: Int,
     modifier: Modifier = Modifier,
-    warnM: Int = 400,
+    warnM: Int = 200,
     over: Boolean = false,
     limitShown: Int? = null,
 ) {
     val flash = rememberFlash(over)
     val bg = if (over && flash) Color(0xFFFF2A14) else Color(0xFFD0021B)
     val left = (metres.toFloat() / warnM.coerceAtLeast(1)).coerceIn(0f, 1f)
-    Column(
-        modifier
-            .widthIn(min = 260.dp)
-            .background(bg, RoundedCornerShape(14.dp))
-            .border(2.dp, Color.White.copy(alpha = if (over) 0.9f else 0.35f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+        modifier.fillMaxWidth().height(64.dp).background(bg).padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            CameraIcon(Modifier.size(34.dp))
-            Column {
-                Text(
-                    if (over) "SLOW DOWN" else "SPEED CAMERA",
-                    color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    if (over && limitShown != null) "$metres m  ·  limit $limitShown" else "$metres m",
-                    color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                )
-            }
-        }
+        CameraIcon(Modifier.size(34.dp))
+        Text(
+            if (over) "SLOW DOWN" else "SPEED CAMERA",
+            color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        )
         // Countdown bar: full when the warning starts, empty at the camera.
-        Box(Modifier.fillMaxWidth().height(8.dp).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(4.dp))) {
-            Box(Modifier.fillMaxWidth(left).height(8.dp).background(Color.White, RoundedCornerShape(4.dp)))
+        Box(Modifier.weight(1f).height(10.dp).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(5.dp))) {
+            Box(Modifier.fillMaxWidth(left).height(10.dp).background(Color.White, RoundedCornerShape(5.dp)))
         }
+        Text(
+            if (over && limitShown != null) "$metres m  ·  limit $limitShown" else "$metres m",
+            color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        )
     }
 }
 

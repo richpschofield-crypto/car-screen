@@ -90,6 +90,12 @@ fun NavPanel(modifier: Modifier = Modifier) {
                     .secondaryNightModeThemeColor(android.graphics.Color.parseColor("#2A1408"))
                     .headerInstructionsTextColor(android.graphics.Color.parseColor("#FF6A2E"))
                     .headerDistanceValueTextColor(android.graphics.Color.parseColor("#FF6A2E"))
+                    // Smaller writing, so Google's direction box (sized to fit it) covers less of the route.
+                    .headerInstructionsFirstRowTextSize(20f)
+                    .headerInstructionsSecondRowTextSize(15f)
+                    .headerDistanceValueTextSize(18f)
+                    .headerDistanceUnitsTextSize(13f)
+                    .headerNextStepTextSize(14f)
             )
             if (p.racing) holder.view.setForceNightMode(com.google.android.libraries.navigation.ForceNightMode.FORCE_NIGHT)
             holder.view.setSpeedometerEnabled(true)
@@ -102,7 +108,7 @@ fun NavPanel(modifier: Modifier = Modifier) {
     var map by remember(holder) { mutableStateOf<GoogleMap?>(null) }
     LaunchedEffect(holder) {
         if (!p.racing) return@LaunchedEffect
-        try { holder.view.getMapAsync { m -> mainThread.post { map = m } } } catch (_: Exception) {}
+        try { holder.view.getMapAsync { m -> mainThread.post { RacingMap.keepDark(m); map = m } } } catch (_: Exception) {}
     }
     val car = remember(map) {
         val m = map
@@ -127,7 +133,7 @@ fun NavPanel(modifier: Modifier = Modifier) {
         combine(Drive.snapped, Drive.location) { snapped, gps -> snapped ?: gps }.collect { loc ->
             // Google may switch its dot back on when guidance starts, so keep it off.
             try { if (m.isMyLocationEnabled) m.isMyLocationEnabled = false } catch (_: Exception) {}
-            if (loc != null) { RacingMap.place(m, car, loc, follow = true, initial = first); first = false }
+            if (loc != null) { RacingMap.place(m, car, loc, follow = true, initial = first, aheadM = LOOK_AHEAD_M); first = false }
         }
     }
 
@@ -138,5 +144,8 @@ fun NavPanel(modifier: Modifier = Modifier) {
             .border(1.dp, p.border, RoundedCornerShape(16.dp)),
     ) }
 }
+
+/** Centre the map this far ahead of the car, so it sits low on the screen with more road clear of the direction box. */
+private const val LOOK_AHEAD_M = 110.0
 
 private val mainThread = android.os.Handler(android.os.Looper.getMainLooper())

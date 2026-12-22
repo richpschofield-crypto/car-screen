@@ -326,6 +326,18 @@ class MainActivity : ComponentActivity() {
                 )
             } }
 
+            // Speed camera warning: across the very top, over whichever Car Screen page is showing.
+            if (permitted) road.cameraAheadM?.let {
+                uk.schofield.carscreen.ui.CameraBanner(
+                    it,
+                    warnM = road.cameraWarnM,
+                    over = road.overNearCamera,
+                    limitShown = road.limitMph?.let { l ->
+                        if (prefs.unit == SpeedUnit.MPH) l else Math.round(l * 1.609344 / 10).toInt() * 10
+                    },
+                )
+            }
+
             if (startupPending && permitted && photo) {
                 StartupAnimation(clip = uk.schofield.carscreen.ui.startupClip(prefs), onDone = { startupPending = false })
             }

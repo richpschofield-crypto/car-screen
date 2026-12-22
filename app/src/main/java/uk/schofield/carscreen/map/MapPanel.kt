@@ -141,6 +141,7 @@ private fun LiveMap(nightMode: Boolean, racing: Boolean) {
         try {
             holder.view.getMapAsync { m ->
                 mainThread.post {
+                    if (racing) RacingMap.keepDark(m)
                     setUp(m, racing) { following = false }
                     map = m
                 }

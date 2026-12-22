@@ -20,14 +20,16 @@ import kotlin.math.sqrt
 
 /**
  * Speed limit of the road you're on, and the nearest speed camera ahead.
- * [cameraWarnM] is where the warning started (400 m in town, 800 m on 50 mph+ roads), so the
+ * [cameraWarnM] is where the warning started (200 m in town, 400 m on 50 mph+ roads), so the
  * countdown bar can empty from it; [overNearCamera] is true while you're over the limit near one.
  */
 data class RoadState(
     val limitMph: Int? = null,
     val cameraAheadM: Int? = null,
-    val cameraWarnM: Int = 400,
+    val cameraWarnM: Int = 200,
     val overNearCamera: Boolean = false,
+    /** True when the camera data for where you are couldn't be fetched, so no warning can be given. */
+    val dataMissing: Boolean = false,
 )
 
 /**
@@ -54,17 +56,24 @@ object RoadInfo {
     private var fetchLon = Double.NaN
     private var lastFetchAt = 0L
     @Volatile private var fetching = false
+    @Volatile private var failures = 0
     private var lastMatchAt = 0L
     private val alerted = mutableSetOf<Long>()
     private val speedingAlerted = mutableSetOf<Long>()
 
     // Fetch 1.6 km around you and refresh every 700 m, so at least 900 m ahead is always known
-    // (enough for the 800 m warning on fast roads).
+    // (plenty for the 400 m warning).
     private const val RADIUS_M = 1600
     private const val REFETCH_AFTER_M = 700.0
+    // Beyond this from the last good fetch, cameras ahead may not be known.
+    private const val COVERED_M = 1200.0
+    private val SERVERS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+    )
     private const val MATCH_WITHIN_M = 30.0
-    private const val CAMERA_WARN_TOWN_M = 400.0
-    private const val CAMERA_WARN_FAST_M = 800.0
+    private const val CAMERA_WARN_TOWN_M = 200.0
+    private const val CAMERA_WARN_FAST_M = 400.0
     private const val FAST_ROAD_MPH = 50
 
     fun onLocation(loc: Location, scope: CoroutineScope) {
@@ -101,9 +110,11 @@ object RoadInfo {
             limit = null
         }
 
-        // Nearest camera ahead. Warn from 400 m in town, 800 m on 50 mph+ roads.
-        val warnM = if ((limit ?: 0) >= FAST_ROAD_MPH) CAMERA_WARN_FAST_M else CAMERA_WARN_TOWN_M
+        // Nearest camera ahead. Warn from 200 m in town, 400 m on 50 mph+ roads (going by your speed
+        // where the road's limit isn't known).
         val speedMph = if (loc.hasSpeed()) loc.speed * 2.2369363 else null
+        val fast = (limit?.toDouble() ?: speedMph ?: 0.0) >= FAST_ROAD_MPH
+        val warnM = if (fast) CAMERA_WARN_FAST_M else CAMERA_WARN_TOWN_M
         val over = limit != null && speedMph != null && speedMph > limit + 1
         var aheadM: Double? = null
         var aheadId: Long? = null
@@ -124,13 +135,15 @@ object RoadInfo {
             cameraAheadM = aheadM?.let { ((it / 10).roundToInt() * 10) },
             cameraWarnM = warnM.toInt(),
             overNearCamera = aheadM != null && over,
+            dataMissing = failures > 0 && (fetchLat.isNaN() ||
+                metres(loc.latitude, loc.longitude, fetchLat, fetchLon) > COVERED_M),
         )
     }
 
     private fun maybeFetch(loc: Location, scope: CoroutineScope) {
         if (fetching) return
         val now = SystemClock.elapsedRealtime()
-        if (lastFetchAt != 0L && now - lastFetchAt < 20_000) return
+        if (lastFetchAt != 0L && now - lastFetchAt < retryAfterMs()) return
         val far = fetchLat.isNaN() || metres(loc.latitude, loc.longitude, fetchLat, fetchLon) > REFETCH_AFTER_M
         val old = now - lastFetchAt > 15 * 60_000
         if (!far && !old) return
@@ -140,19 +153,25 @@ object RoadInfo {
         val lon = loc.longitude
         scope.launch {
             try {
-                val text = withContext(Dispatchers.IO) { query(lat, lon) }
-                parse(text)
+                // Take turns between the two services, so one being busy doesn't stop the warnings.
+                val server = SERVERS[failures % SERVERS.size]
+                withContext(Dispatchers.IO) { parse(query(server, lat, lon)) }
                 fetchLat = lat
                 fetchLon = lon
+                failures = 0
             } catch (_: Exception) {
-                // No signal or the service is busy: try again on a later fix.
+                // No signal or the service is busy: the screen says so, and a later fix tries again.
+                failures++
             } finally {
                 fetching = false
             }
         }
     }
 
-    private fun query(lat: Double, lon: Double): String {
+    /** Wait longer after repeated failures, so a struggling free service isn't hammered. */
+    private fun retryAfterMs(): Long = if (failures < 4) 20_000L else 60_000L
+
+    private fun query(server: String, lat: Double, lon: Double): String {
         val roads = "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|" +
             "tertiary|tertiary_link|unclassified|residential|living_street|service"
         val q = """
@@ -163,16 +182,16 @@ object RoadInfo {
             );
             out tags geom;
         """.trimIndent()
-        val conn = URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection
+        val conn = URL(server).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
-        conn.setRequestProperty("User-Agent", "CarScreen/1 (personal dashboard app)")
+        conn.setRequestProperty("User-Agent", "CarScreen/1 (personal dashboard app; +https://github.com/richpschofield-crypto/car-screen)")
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         conn.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }
         try {
-            if (conn.responseCode != 200) throw IllegalStateException("Overpass ${conn.responseCode}")
+            if (conn.responseCode != 200) throw IllegalStateException("Road data ${conn.responseCode}")
             return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
@@ -180,7 +199,11 @@ object RoadInfo {
     }
 
     private fun parse(text: String) {
-        val elements = JSONObject(text).getJSONArray("elements")
+        val root = JSONObject(text)
+        // A busy server can answer "OK" with part or none of the data plus a remark. Don't let that
+        // wipe the cameras already known.
+        if (root.optString("remark").contains("error", ignoreCase = true)) throw IllegalStateException("Road data incomplete")
+        val elements = root.getJSONArray("elements")
         val newWays = ArrayList<Way>()
         val newCams = ArrayList<Camera>()
         for (i in 0 until elements.length()) {

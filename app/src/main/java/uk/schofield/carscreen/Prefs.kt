@@ -84,6 +84,14 @@ class Prefs(context: Context) {
         get() = sp.getFloat("fuelBeforeFillRaw", -1f)
         set(v) { sp.edit().putFloat("fuelBeforeFillRaw", v).apply() }
 
+    /** When the road tax is due (yyyy-mm-dd), and the day the reminder was last put off. */
+    var taxDue by mutableStateOf(sp.getString("taxDue", null))
+        private set
+    var taxSnoozed by mutableStateOf(sp.getString("taxSnoozed", null))
+        private set
+    fun changeTaxDue(v: String?) { taxDue = v; sp.edit().putString("taxDue", v).apply() }
+    fun snoozeTax(day: String) { taxSnoozed = day; sp.edit().putString("taxSnoozed", day).apply() }
+
     fun changeLayout(v: Layout) { layout = v; sp.edit().putString("layout", v.name).apply() }
     fun changeGaugeStyle(v: GaugeStyle) { gaugeStyle = v; sp.edit().putString("gaugeStyle", v.name).apply() }
     fun changeUnit(v: SpeedUnit) { unit = v; sp.edit().putString("unit", v.name).apply() }

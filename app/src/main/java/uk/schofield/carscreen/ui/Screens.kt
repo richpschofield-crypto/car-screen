@@ -45,6 +45,8 @@ import uk.schofield.carscreen.Prefs
 import uk.schofield.carscreen.SpeedUnit
 import uk.schofield.carscreen.drive.RoadState
 import uk.schofield.carscreen.map.MapPanel
+import uk.schofield.carscreen.media.Media
+import uk.schofield.carscreen.media.MediaService
 import uk.schofield.carscreen.nav.NavPanel
 import uk.schofield.carscreen.nav.NavState
 import uk.schofield.carscreen.nav.NavStatus
@@ -216,10 +218,11 @@ fun DrivingScreen(
     onGo: (String) -> Unit,
     onSettings: () -> Unit,
     onHome: (() -> Unit)? = null,
+    onMedia: (MediaService) -> Unit = {},
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth < 900.dp) CompactDrivingScreen(prefs, dash, road, onSettings)
-        else FullDrivingScreen(prefs, dash, road, onGo, onSettings, onHome)
+        else FullDrivingScreen(prefs, dash, road, onGo, onSettings, onHome, onMedia)
     }
 }
 
@@ -269,7 +272,7 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
     }
 }
 
-/** Google navigation inside Car Screen: the route on the left, your dials on the right, radio along the bottom. */
+/** Google navigation inside Car Screen: the route on the left, your dials on the right, the music tiles at the edge of the map. */
 @Composable
 fun NavigatingScreen(
     prefs: Prefs,
@@ -279,6 +282,7 @@ fun NavigatingScreen(
     onRetry: () -> Unit,
     onGoogleMaps: () -> Unit,
     road: RoadState = RoadState(),
+    onMedia: (MediaService) -> Unit = {},
 ) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
@@ -334,6 +338,7 @@ fun NavigatingScreen(
                 }
                 // With the dials hidden, a small speed readout under Google's compass.
                 if (prefs.navFullMap) SpeedBadge(speedShown, unitLabel, Modifier.align(Alignment.TopEnd).padding(top = 88.dp, end = 12.dp))
+                MediaTileColumn(onMedia, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, top = if (prefs.navFullMap) 140.dp else 0.dp))
                 if (nav.status == NavStatus.FAILED) {
                     Column(
                         Modifier.align(Alignment.Center)
@@ -365,7 +370,7 @@ fun NavigatingScreen(
                 }
             }
         }
-        RadioBar(Modifier.fillMaxWidth())
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -377,6 +382,7 @@ private fun FullDrivingScreen(
     onGo: (String) -> Unit,
     onSettings: () -> Unit,
     onHome: (() -> Unit)?,
+    onMedia: (MediaService) -> Unit,
 ) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
@@ -456,7 +462,7 @@ private fun FullDrivingScreen(
                 )
             }
         }
-        RadioBar(Modifier.fillMaxWidth())
+        MediaTileBar(onMedia, Modifier.fillMaxWidth())
     }
 }
 
@@ -520,6 +526,7 @@ fun SettingsScreen(
     onBluetoothSettings: () -> Unit,
     overlayAllowed: Boolean,
     onOverlaySettings: () -> Unit,
+    onMediaAccess: () -> Unit = {},
     customCarPhotos: Boolean = false,
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
@@ -634,6 +641,28 @@ fun SettingsScreen(
             else "Off: allow Car Screen to \"display over other apps\" to see your speed and limits over Google Maps.",
         ) {
             ActionButton(if (overlayAllowed) "Change" else "Allow", primary = !overlayAllowed, onClick = onOverlaySettings)
+        }
+        val mediaAccess by Media.access.collectAsState()
+        val library by Media.library.collectAsState()
+        val here = androidx.compose.ui.platform.LocalContext.current
+        SettingRow(
+            "Music controls",
+            (if (mediaAccess) "On: Car Screen can control Apple Music and Audible."
+            else "Off: allow notification access so Car Screen can control Apple Music and Audible. It doesn't read your notifications.") +
+                (library?.let { "\nLibraries: $it" } ?: ""),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton("Check libraries") { Media.checkLibraries(here) }
+                ActionButton(if (mediaAccess) "Change" else "Allow", primary = !mediaAccess, onClick = onMediaAccess)
+            }
+        }
+        val taxDue = RoadTax.date(prefs)
+        SettingRow(
+            "Road tax",
+            if (taxDue != null) "Due ${RoadTax.text(taxDue)}. Reminds you once a day from four weeks before."
+            else "Set the date it's due and Car Screen will remind you from four weeks before. The date stays on this tablet.",
+        ) {
+            ActionButton(if (taxDue == null) "Set date" else "Change date", primary = taxDue == null) { RoadTax.pick(here, prefs) }
         }
         SettingRow("Bluetooth", "Turn Bluetooth on if the plug status says it's off.") {
             ActionButton("Bluetooth settings", onClick = onBluetoothSettings)

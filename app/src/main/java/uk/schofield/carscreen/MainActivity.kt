@@ -21,9 +21,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.CompositionLocalProvider
@@ -41,6 +44,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import uk.schofield.carscreen.drive.Drive
 import uk.schofield.carscreen.drive.RoadInfo
+import uk.schofield.carscreen.media.Media
+import uk.schofield.carscreen.media.MediaService
+import uk.schofield.carscreen.ui.MediaPopout
+import uk.schofield.carscreen.ui.RoadTax
+import uk.schofield.carscreen.ui.TaxReminderCard
 import uk.schofield.carscreen.nav.GoogleNav
 import uk.schofield.carscreen.ui.NavigatingScreen
 import androidx.lifecycle.lifecycleScope
@@ -132,6 +140,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         overlayAllowed = Settings.canDrawOverlays(this)
+        Media.refresh(this)
     }
 
     override fun onStop() {
@@ -248,6 +257,11 @@ class MainActivity : ComponentActivity() {
             }
 
             val navState by GoogleNav.state.collectAsState()
+            val navigating = navTarget != null
+            // Which service's controls are popped out, if any. Changing screen closes them.
+            var mediaOpen by remember { mutableStateOf<MediaService?>(null) }
+            LaunchedEffect(page, navigating) { mediaOpen = null }
+            BackHandler(enabled = mediaOpen != null) { mediaOpen = null }
             if (!permitted) {
                 PermissionScreen { launcher.launch(neededPermissions) }
             } else if (navTarget != null && (page == Page.DRIVING || page == Page.HOME)) {
@@ -259,6 +273,7 @@ class MainActivity : ComponentActivity() {
                     onRetry = { navTarget?.let { startInAppNav(it) } },
                     onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; launchNavigation(it) } },
                     road = road,
+                    onMedia = { mediaOpen = it },
                 ) }
             } else if (page == Page.HOME) {
                 PhotoHomeScreen(
@@ -272,12 +287,9 @@ class MainActivity : ComponentActivity() {
                             DockItem.MAPS -> { prefs.changeLayout(Layout.MAP_ONLY); page = Page.DRIVING }
                             DockItem.GAUGES -> { prefs.changeLayout(Layout.GAUGES_ONLY); page = Page.DRIVING }
                             DockItem.CAR -> page = Page.CAR_CHECK
-                            DockItem.RADIO -> {
-                                val st = uk.schofield.carscreen.radio.Radio.state.value.station
-                                uk.schofield.carscreen.radio.Radio.toggle(this@MainActivity, st ?: uk.schofield.carscreen.radio.Favourites.first())
-                            }
-                            DockItem.MUSIC -> openApp("com.apple.android.music", "Apple Music")
-                            DockItem.AUDIBLE -> openApp("com.audible.application", "Audible")
+                            DockItem.RADIO -> mediaOpen = MediaService.RADIO
+                            DockItem.MUSIC -> mediaOpen = MediaService.MUSIC
+                            DockItem.AUDIBLE -> mediaOpen = MediaService.AUDIBLE
                         }
                     },
                     onSettings = { page = Page.SETTINGS },
@@ -294,6 +306,7 @@ class MainActivity : ComponentActivity() {
                         onGo = { navigateTo(it) },
                         onSettings = { page = Page.SETTINGS },
                         onHome = if (photo) ({ page = Page.HOME }) else null,
+                        onMedia = { mediaOpen = it },
                     )
                 }
                 Page.SETTINGS -> SettingsScreen(
@@ -309,6 +322,7 @@ class MainActivity : ComponentActivity() {
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
                     overlayAllowed = overlayAllowed,
                     onOverlaySettings = { openOverlaySettings() },
+                    onMediaAccess = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
                     customCarPhotos = hasCustomCarPhotos(),
                     onPickCarPhoto = { which ->
                         pickingCarPhoto = which
@@ -342,6 +356,34 @@ class MainActivity : ComponentActivity() {
                     onBack = { page = Page.SETTINGS },
                 )
             } }
+
+            val onMain = permitted && (page == Page.HOME || page == Page.DRIVING)
+            // Road tax reminder: only when not navigating and not moving.
+            val today = java.time.LocalDate.now()
+            if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0 && RoadTax.showNow(prefs, today)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TaxReminderCard(prefs, today) }
+            }
+            // Music, radio or Audible controls over the screen. While navigating they sit low on the
+            // right, clear of the directions, the route and the camera warning.
+            if (onMain) mediaOpen?.let { service ->
+                Box(
+                    Modifier.fillMaxSize().padding(
+                        top = if (navigating) 0.dp else 84.dp,
+                        bottom = if (navigating) 16.dp else 0.dp,
+                        end = if (!navigating) 0.dp else if (prefs.navFullMap) 104.dp else 16.dp,
+                    ),
+                    contentAlignment = if (navigating) Alignment.BottomEnd else Alignment.TopCenter,
+                ) {
+                    MediaPopout(
+                        service = service,
+                        small = navigating,
+                        onClose = { mediaOpen = null },
+                        onOpenApp = { service.pkg?.let { openApp(it, service.title) } },
+                        onAllow = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+                        onAppInfo = { openAppInfo() },
+                    )
+                }
+            }
 
             // Speed camera warning: across the very top, over whichever Car Screen page is showing.
             if (permitted) road.cameraAheadM?.let {
@@ -468,6 +510,12 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Google Maps isn't installed", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun openAppInfo() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (_: Exception) { openSettings(Settings.ACTION_SETTINGS) }
     }
 
     private fun openOverlaySettings() {

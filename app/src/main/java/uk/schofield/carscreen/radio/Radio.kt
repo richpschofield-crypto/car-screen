@@ -56,7 +56,18 @@ object Radio {
     private val failures = mutableMapOf<String, Int>()
 
     fun toggle(context: Context, station: Station) {
-        if (_state.value.station?.id == station.id) stop() else play(context.applicationContext, station)
+        if (_state.value.station?.id == station.id) stop() else {
+            // Only one thing plays at a time.
+            uk.schofield.carscreen.media.Media.pauseApps()
+            context.getSharedPreferences("car_screen", Context.MODE_PRIVATE).edit().putString("lastStation", station.id).apply()
+            play(context.applicationContext, station)
+        }
+    }
+
+    /** The station that was on last, so play carries on with it. */
+    fun last(context: Context): Station {
+        val id = context.getSharedPreferences("car_screen", Context.MODE_PRIVATE).getString("lastStation", null)
+        return Favourites.firstOrNull { it.id == id } ?: Favourites.first()
     }
 
     fun stop() {

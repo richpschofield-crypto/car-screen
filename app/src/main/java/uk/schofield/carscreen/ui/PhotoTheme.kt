@@ -80,10 +80,8 @@ import uk.schofield.carscreen.Season
 import uk.schofield.carscreen.Sky
 import uk.schofield.carscreen.Weather
 import uk.schofield.carscreen.map.MapPanel
+import uk.schofield.carscreen.media.MediaService
 import uk.schofield.carscreen.obd.PlugStatus
-import uk.schofield.carscreen.radio.Favourites
-import uk.schofield.carscreen.radio.Radio
-import uk.schofield.carscreen.radio.RadioStatus
 import java.io.File
 import java.util.Calendar
 import kotlin.math.cos
@@ -374,13 +372,12 @@ fun PhotoHomeScreen(
                         }
                     }
                 }
-                // Right: map, radio, revs and fuel
+                // Right: map, revs and fuel
                 Column(Modifier.width(340.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     GlassPanel(Modifier.fillMaxWidth().height(190.dp)) {
                         MapPanel(nightMode = nightMap, modifier = Modifier.fillMaxSize())
                         Box(Modifier.matchParentSize().clickable { onDock(DockItem.MAPS) })
                     }
-                    NowPlayingPanel(Modifier.fillMaxWidth())
                     GlassPanel(Modifier.weight(1f).fillMaxWidth()) {
                         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             ClassicDial(
@@ -403,7 +400,8 @@ fun PhotoHomeScreen(
                 }
             }
 
-            // Dock
+            // Dock: the service that's playing is lit up.
+            val playing = playingService()
             GlassPanel(Modifier.fillMaxWidth().height(116.dp)) {
                 Row(
                     Modifier.fillMaxSize().padding(horizontal = 30.dp),
@@ -411,9 +409,9 @@ fun PhotoHomeScreen(
                     horizontalArrangement = Arrangement.SpaceAround,
                 ) {
                     DockButton(R.drawable.icon_maps, "Maps") { onDock(DockItem.MAPS) }
-                    DockButton(R.drawable.icon_music, "Music") { onDock(DockItem.MUSIC) }
-                    DockButton(R.drawable.icon_radio, "Radio") { onDock(DockItem.RADIO) }
-                    DockButton(R.drawable.icon_audible, "Audible") { onDock(DockItem.AUDIBLE) }
+                    DockButton(R.drawable.icon_music, "Music", on = playing == MediaService.MUSIC) { onDock(DockItem.MUSIC) }
+                    DockButton(R.drawable.icon_radio, "Radio", on = playing == MediaService.RADIO) { onDock(DockItem.RADIO) }
+                    DockButton(R.drawable.icon_audible, "Audible", on = playing == MediaService.AUDIBLE) { onDock(DockItem.AUDIBLE) }
                     DockButton(R.drawable.icon_gauges, "Gauges") { onDock(DockItem.GAUGES) }
                     DockButton(R.drawable.icon_car, "Car") { onDock(DockItem.CAR) }
                 }
@@ -423,9 +421,12 @@ fun PhotoHomeScreen(
 }
 
 @Composable
-private fun DockButton(icon: Int, label: String, onClick: () -> Unit) {
+private fun DockButton(icon: Int, label: String, on: Boolean = false, onClick: () -> Unit) {
     Column(
-        Modifier.clip(RoundedCornerShape(18.dp)).clickable { onClick() }.padding(6.dp),
+        Modifier.clip(RoundedCornerShape(18.dp))
+            .background(if (on) Color(0x8CFF9A3C) else Color.Transparent)
+            .border(3.dp, if (on) Color(0xFFFF9A3C) else Color.Transparent, RoundedCornerShape(18.dp))
+            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -449,69 +450,6 @@ private fun PlugDot(status: PlugStatus) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(10.dp).background(colour, CircleShape))
         Text(text, color = Sub, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** The playing station with play/stop, and the three favourites to switch between. */
-@Composable
-private fun NowPlayingPanel(modifier: Modifier) {
-    val context = LocalContext.current
-    val radio by Radio.state.collectAsState()
-    val station = radio.station
-    GlassPanel(modifier) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Image(ImageBitmap.imageResource(R.drawable.icon_radio), contentDescription = null,
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-                Column(Modifier.weight(1f)) {
-                    Text("NOW PLAYING", color = Sub, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(station?.label ?: "Radio off", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    val s = when (radio.status) {
-                        RadioStatus.FINDING, RadioStatus.BUFFERING -> "Tuning in…"
-                        RadioStatus.RECONNECTING, RadioStatus.NOT_FOUND -> "Reconnecting…"
-                        else -> ""
-                    }
-                    if (s.isNotEmpty()) Text(s, color = Sub, fontSize = 13.sp)
-                }
-                Box(
-                    Modifier.size(52.dp).background(Color.White, CircleShape)
-                        .clickable { Radio.toggle(context, station ?: Favourites.first()) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PlayStopIcon(playing = station != null, Modifier.size(22.dp))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Favourites.forEach { f ->
-                    val on = station?.id == f.id
-                    Box(
-                        Modifier.weight(1f).heightIn(min = 40.dp)
-                            .background(if (on) Amber else Color(0x33FFFFFF), RoundedCornerShape(10.dp))
-                            .clickable { Radio.toggle(context, f) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(f.label, color = if (on) Color(0xFF1A0A04) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayStopIcon(playing: Boolean, modifier: Modifier) {
-    Canvas(modifier) {
-        val dark = Color(0xFF1A1010)
-        if (playing) {
-            val w = size.width * 0.28f
-            drawRect(dark, topLeft = Offset(size.width * 0.16f, 0f), size = androidx.compose.ui.geometry.Size(w, size.height))
-            drawRect(dark, topLeft = Offset(size.width * 0.56f, 0f), size = androidx.compose.ui.geometry.Size(w, size.height))
-        } else {
-            val path = Path().apply {
-                moveTo(size.width * 0.2f, 0f); lineTo(size.width, size.height / 2f); lineTo(size.width * 0.2f, size.height); close()
-            }
-            drawPath(path, dark)
-        }
     }
 }
 

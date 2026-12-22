@@ -14,7 +14,9 @@ Each push to `main` builds a new version automatically.
 
 ## Privacy
 
-Nothing personal is kept in this repository. Settings, trips, car scan results and your own car photos stay on the tablet.
+Nothing personal is kept in this repository. Settings, reminder dates, trips, car scan results and your own car photos stay on the tablet.
+
+The "notification access" permission is only used to control Apple Music and Audible; notifications aren't read.
 
 ## Credits
 

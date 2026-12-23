@@ -10,6 +10,8 @@ import kotlinx.coroutines.withContext
 import com.google.android.libraries.navigation.NavigationApi
 import com.google.android.libraries.navigation.Navigator
 import com.google.android.libraries.navigation.RoadSnappedLocationProvider
+import com.google.android.libraries.navigation.AlternateRoutesStrategy
+import com.google.android.libraries.navigation.RoutingOptions
 import com.google.android.libraries.navigation.Waypoint
 import java.util.Locale
 
@@ -78,7 +80,9 @@ object GoogleNav {
                 .setLatLng(place.first, place.second)
                 .setTitle(destination)
                 .build()
-            nav.setDestination(waypoint).setOnResultListener { status ->
+            // Only the route in use: no grey alternatives with their "quicker" or "slower" labels.
+            val options = RoutingOptions().alternateRoutesStrategy(AlternateRoutesStrategy.SHOW_NONE)
+            nav.setDestination(waypoint, options).setOnResultListener { status ->
                 if (status == Navigator.RouteStatus.OK) {
                     nav.startGuidance()
                     _state.value = NavState(NavStatus.GUIDING, destination)

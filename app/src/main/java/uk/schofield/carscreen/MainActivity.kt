@@ -75,7 +75,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK }
+private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS }
 
 class MainActivity : ComponentActivity() {
 
@@ -320,6 +320,7 @@ class MainActivity : ComponentActivity() {
                     onCarScan = { page = Page.CAR_SCAN },
                     onHomeSettings = { openSettings(Settings.ACTION_HOME_SETTINGS) },
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
+                    onCameraAlerts = { page = Page.CAMERA_ALERTS },
                     overlayAllowed = overlayAllowed,
                     onOverlaySettings = { openOverlaySettings() },
                     onMediaAccess = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
@@ -348,6 +349,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onBack = { obd.stopFindingPlugs(); page = Page.SETTINGS },
                 )
+                Page.CAMERA_ALERTS -> uk.schofield.carscreen.ui.CameraAlertsScreen(onBack = { page = Page.SETTINGS })
                 Page.CAR_SCAN -> CarScanScreen(
                     scan = scan,
                     connected = status == PlugStatus.CONNECTED,

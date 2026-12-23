@@ -21,7 +21,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: roads
         with:
           path: roads.osm.pbf
@@ -31,6 +31,11 @@ jobs:
         run: |
           if [ ! -s roads.osm.pbf ]; then bash scripts/get-roads.sh; else sudo apt-get install -yq osmium-tool; pip install -q osmium; fi
           ls -l roads.osm.pbf
+      - uses: actions/cache/save@v4
+        if: steps.roads.outputs.cache-matched-key == ''
+        with:
+          path: roads.osm.pbf
+          key: roads-v1-${{ github.run_id }}
       - name: Work out the approaches
         run: |
           mkdir -p drives app/src/main/assets

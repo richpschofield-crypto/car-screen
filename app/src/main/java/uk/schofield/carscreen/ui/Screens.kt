@@ -196,7 +196,7 @@ private fun StatusLight(status: PlugStatus) {
 }
 
 @Composable
-private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val p = LocalPalette.current
     Box(
         modifier

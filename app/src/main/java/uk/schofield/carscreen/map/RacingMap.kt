@@ -95,5 +95,5 @@ fun astraBitmap(context: Context): android.graphics.Bitmap {
     return bmp
 }
 
-/** Size of the car on the map: 0.5 makes it 32 x 46 dp. */
-private const val CAR_SCALE = 0.5f
+/** Size of the car on the map: 0.7 makes it about 45 x 64 dp. */
+private const val CAR_SCALE = 0.7f

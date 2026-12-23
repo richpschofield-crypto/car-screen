@@ -25,6 +25,11 @@ jobs:
 
       # The UK speed cameras stored in the app, and the road leading up to each, from OpenStreetMap's bulk
       # UK download (about 2 GB), fetched at most once a week. If that fails, last time's list is used.
+      - name: Get the signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: bash scripts/use-signing-key.sh
+
       - name: Work out the week
         id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
@@ -92,7 +97,10 @@ jobs:
             problems.txt
 
       - name: Name the app file
-        run: cp app/build/outputs/apk/release/app-release.apk CarScreen.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk CarScreen.apk
+          tool=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$tool" verify --print-certs CarScreen.apk | grep 'SHA-1' | sed 's/^/::notice::/'
 
       - name: Publish as the latest version
         uses: softprops/action-gh-release@v2

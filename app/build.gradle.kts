@@ -19,19 +19,21 @@ android {
         manifestPlaceholders["MAPS_API_KEY"] = System.getenv("MAPS_API_KEY") ?: ""
     }
 
+    // The signing key is private: GitHub's build gets it from the SIGNING_KEY secret (scripts/use-signing-key.sh).
+    val signingFile = System.getenv("SIGNING_FILE")
     signingConfigs {
-        create("release") {
-            storeFile = rootProject.file("signing/carscreen.jks")
-            storePassword = "carscreen"
+        if (signingFile != null) create("release") {
+            storeFile = file(signingFile)
+            storePassword = System.getenv("SIGNING_PASSWORD")
             keyAlias = "carscreen"
-            keyPassword = "carscreen"
+            keyPassword = System.getenv("SIGNING_PASSWORD")
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

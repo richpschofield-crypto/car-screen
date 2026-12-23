@@ -8,3 +8,5 @@ camera-list/
 app/src/main/assets/cameras.csv
 __pycache__/
 app/src/main/assets/approaches.csv
+signing-key.txt
+*.jks

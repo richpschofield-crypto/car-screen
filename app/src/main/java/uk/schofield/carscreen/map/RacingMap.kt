@@ -66,7 +66,8 @@ object RacingMap {
  * drawn in code so no car photo is needed.
  */
 fun astraBitmap(context: Context): android.graphics.Bitmap {
-    val d = context.resources.displayMetrics.density
+    // Everything below is drawn in units of d, so this one number sizes the whole car.
+    val d = context.resources.displayMetrics.density * CAR_SCALE
     val w = (64 * d).toInt(); val h = (92 * d).toInt()
     val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
     val cv = android.graphics.Canvas(bmp)
@@ -93,3 +94,6 @@ fun astraBitmap(context: Context): android.graphics.Bitmap {
     paint.color = 0xFFFF2A14.toInt(); rr(14f, 81f, 24f, 85f, 2f); rr(40f, 81f, 50f, 85f, 2f)
     return bmp
 }
+
+/** Size of the car on the map: 0.5 makes it 32 x 46 dp. */
+private const val CAR_SCALE = 0.5f

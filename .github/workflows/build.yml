@@ -23,8 +23,8 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      # The UK speed cameras stored in the app, from OpenStreetMap's bulk UK download (about 2 GB),
-      # fetched at most once a week. If the download fails, last time's list is used.
+      # The UK speed cameras stored in the app, and the road leading up to each, from OpenStreetMap's bulk
+      # UK download (about 2 GB), fetched at most once a week. If that fails, last time's list is used.
       - name: Work out the week
         id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
@@ -34,8 +34,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: camera-list
-          key: uk-cameras-${{ steps.week.outputs.week }}
-          restore-keys: uk-cameras-
+          key: uk-approaches-v1-${{ steps.week.outputs.week }}
+          restore-keys: uk-approaches-v1-
 
       - name: Get the UK speed cameras
         if: steps.cams.outputs.cache-hit != 'true'
@@ -43,23 +43,25 @@ jobs:
           mkdir -p camera-list
           (
             set -e
-            sudo apt-get update -q && sudo apt-get install -yq osmium-tool
-            base=https://download.geofabrik.de/europe
-            curl -fsSL --retry 3 -o uk.osm.pbf $base/united-kingdom-latest.osm.pbf ||
-              curl -fsSL --retry 3 -o uk.osm.pbf $base/great-britain-latest.osm.pbf
-            osmium tags-filter -R uk.osm.pbf n/highway=speed_camera -o cams.opl
-            python3 scripts/cameras.py cams.opl camera-list/new.csv
-            mv camera-list/new.csv camera-list/cameras.csv
+            bash scripts/get-roads.sh
+            python3 scripts/cameras.py roads.osm.pbf new.csv all.csv
+            mv new.csv camera-list/approaches.csv
           ) || echo "::warning::Couldn't refresh the camera list, using the last one"
-          rm -f uk.osm.pbf cams.opl
+          rm -f roads.osm.pbf
 
       - name: Put the camera list in the app
         run: |
-          n=$(wc -l < camera-list/cameras.csv)
+          n=$(cut -d'|' -f1 camera-list/approaches.csv | sort -u | wc -l)
           echo "::notice::$n UK speed cameras stored in the app"
           test "$n" -ge 1000
           mkdir -p app/src/main/assets
-          cp camera-list/cameras.csv app/src/main/assets/cameras.csv
+          cp camera-list/approaches.csv app/src/main/assets/approaches.csv
+
+      - name: Check the camera rules
+        run: |
+          pip install -q osmium
+          python3 scripts/test_cameras.py
+          gradle -q :app:testReleaseUnitTest
 
       - name: Build the app
         env:
@@ -100,5 +102,5 @@ jobs:
           body: ${{ github.event.head_commit.message }}
           files: |
             CarScreen.apk
-            camera-list/cameras.csv
+            camera-list/approaches.csv
           make_latest: "true"

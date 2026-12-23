@@ -527,6 +527,7 @@ fun SettingsScreen(
     overlayAllowed: Boolean,
     onOverlaySettings: () -> Unit,
     onMediaAccess: () -> Unit = {},
+    onCameraAlerts: () -> Unit = {},
     customCarPhotos: Boolean = false,
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
@@ -641,6 +642,9 @@ fun SettingsScreen(
             else "Off: allow Car Screen to \"display over other apps\" to see your speed and limits over Google Maps.",
         ) {
             ActionButton(if (overlayAllowed) "Change" else "Allow", primary = !overlayAllowed, onClick = onOverlaySettings)
+        }
+        SettingRow("Speed cameras", "See the latest camera alerts, and switch off any where there's no camera.") {
+            ActionButton("Recent alerts", onClick = onCameraAlerts)
         }
         val mediaAccess by Media.access.collectAsState()
         val library by Media.library.collectAsState()

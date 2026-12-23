@@ -29,19 +29,18 @@ data class RoadState(
     val cameraAheadM: Int? = null,
     val cameraWarnM: Int = 200,
     val overNearCamera: Boolean = false,
-    /** True when the camera data for where you are couldn't be fetched, so no warning can be given. */
+    /** True when the camera list couldn't be read, so no warning can be given. */
     val dataMissing: Boolean = false,
 )
 
 /**
- * Speed cameras come from the UK list stored in the app. Speed limits (and any newer cameras) come from
- * OpenStreetMap's road data (Overpass service), fetching the roads around you about once a kilometre
- * and matching your GPS position to them.
+ * Speed cameras come from the UK list stored in the app, each with the stretch of road leading up to it
+ * (see [CameraMatcher]). Speed limits come from OpenStreetMap's road data (Overpass service), fetching the
+ * roads around you about once a kilometre and matching your GPS position to them.
  */
 object RoadInfo {
 
     private class Way(val pts: List<DoubleArray>, val limitMph: Int?)
-    private class Camera(val id: Long, val lat: Double, val lon: Double)
 
     private val _state = MutableStateFlow(RoadState())
     val state: StateFlow<RoadState> = _state
@@ -53,24 +52,22 @@ object RoadInfo {
     var onSpeedingAlert: (() -> Unit)? = null
 
     @Volatile private var ways: List<Way> = emptyList()
-    @Volatile private var cameras: List<Camera> = emptyList()
-    /** The UK list that comes with the app, so camera warnings need no signal. */
-    @Volatile private var stored: List<Camera> = emptyList()
+    /** The UK cameras that come with the app, so warnings need no signal. */
+    @Volatile private var matcher: CameraMatcher? = null
+    @Volatile private var loadFailed = false
     private var fetchLat = Double.NaN
     private var fetchLon = Double.NaN
     private var lastFetchAt = 0L
     @Volatile private var fetching = false
     @Volatile private var failures = 0
     private var lastMatchAt = 0L
-    private val alerted = mutableSetOf<Long>()
+    private val alerted = HashMap<Long, CameraHit>()
     private val speedingAlerted = mutableSetOf<Long>()
+    private var lastChimeAt = 0L
 
-    // Fetch 1.6 km around you and refresh every 700 m, so at least 900 m ahead is always known
-    // (plenty for the 400 m warning).
+    // Fetch 1.6 km around you and refresh every 700 m, so at least 900 m ahead is always known.
     private const val RADIUS_M = 1600
     private const val REFETCH_AFTER_M = 700.0
-    // Beyond this from the last good fetch, cameras ahead may not be known.
-    private const val COVERED_M = 1200.0
     private val SERVERS = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
@@ -82,23 +79,15 @@ object RoadInfo {
 
     /** Read the UK speed cameras packed into the app (made from OpenStreetMap when the app is built). */
     fun loadStoredCameras(context: Context, scope: CoroutineScope) {
-        if (stored.isNotEmpty()) return
+        CameraLog.load(context)
+        if (matcher != null) return
         scope.launch {
-            val list = withContext(Dispatchers.IO) {
+            val m = withContext(Dispatchers.IO) {
                 try {
-                    context.assets.open("cameras.csv").bufferedReader().useLines { lines ->
-                        lines.mapNotNull { line ->
-                            val f = line.split(',')
-                            val id = f.getOrNull(0)?.toLongOrNull()
-                            val lat = f.getOrNull(1)?.toDoubleOrNull()
-                            val lon = f.getOrNull(2)?.toDoubleOrNull()
-                            if (id != null && lat != null && lon != null) Camera(id, lat, lon) else null
-                        }.toList()
-                    }
-                } catch (_: Exception) { emptyList() }
+                    context.assets.open("approaches.csv").bufferedReader().useLines { CameraMatcher(it) }
+                } catch (_: Exception) { null }
             }
-            stored = list
-            if (cameras.isEmpty()) cameras = list
+            if (m != null && m.size > 0) matcher = m else loadFailed = true
         }
     }
 
@@ -142,27 +131,28 @@ object RoadInfo {
         val fast = (limit?.toDouble() ?: speedMph ?: 0.0) >= FAST_ROAD_MPH
         val warnM = if (fast) CAMERA_WARN_FAST_M else CAMERA_WARN_TOWN_M
         val over = limit != null && speedMph != null && speedMph > limit + 1
-        var aheadM: Double? = null
-        var aheadId: Long? = null
-        for (c in cameras) {
-            val d = metres(loc.latitude, loc.longitude, c.lat, c.lon)
-            if (d > CAMERA_WARN_FAST_M + 400) { alerted.remove(c.id); speedingAlerted.remove(c.id) }
-            if (heading == null || d > warnM) continue
-            var diff = abs(bearing(loc.latitude, loc.longitude, c.lat, c.lon) - heading) % 360.0
-            if (diff > 180) diff = 360 - diff
-            if (diff > 35) continue
-            if (aheadM == null || d < aheadM) { aheadM = d; aheadId = c.id }
-            if (alerted.add(c.id)) onCameraAlert?.invoke()
+        // Far enough past a camera to warn about it again next time.
+        alerted.values.removeAll { a ->
+            (metres(loc.latitude, loc.longitude, a.lat, a.lon) > CAMERA_WARN_FAST_M + 400).also { if (it) speedingAlerted.remove(a.id) }
         }
-        if (aheadId != null && over && speedingAlerted.add(aheadId)) onSpeedingAlert?.invoke()
+        val hit = matcher?.update(
+            loc.latitude, loc.longitude, heading,
+            if (loc.hasAccuracy()) loc.accuracy.toDouble() else 5.0, warnM, CameraLog.hidden.value,
+        )
+        if (hit != null && hit.id !in alerted) {
+            alerted[hit.id] = hit
+            CameraLog.add(hit.id, hit.road)
+            // Two cameras side by side only need one chime.
+            if (now - lastChimeAt > 6000) { onCameraAlert?.invoke(); lastChimeAt = now }
+        }
+        if (hit != null && over && speedingAlerted.add(hit.id)) onSpeedingAlert?.invoke()
 
         _state.value = RoadState(
             limitMph = limit,
-            cameraAheadM = aheadM?.let { ((it / 10).roundToInt() * 10) },
+            cameraAheadM = hit?.let { ((it.aheadM / 10).roundToInt() * 10) },
             cameraWarnM = warnM.toInt(),
-            overNearCamera = aheadM != null && over,
-            dataMissing = stored.isEmpty() && failures > 0 && (fetchLat.isNaN() ||
-                metres(loc.latitude, loc.longitude, fetchLat, fetchLon) > COVERED_M),
+            overNearCamera = hit != null && over,
+            dataMissing = loadFailed,
         )
     }
 
@@ -179,14 +169,14 @@ object RoadInfo {
         val lon = loc.longitude
         scope.launch {
             try {
-                // Take turns between the two services, so one being busy doesn't stop the warnings.
+                // Take turns between the two services, so one being busy doesn't stop the speed limits.
                 val server = SERVERS[failures % SERVERS.size]
                 withContext(Dispatchers.IO) { parse(query(server, lat, lon)) }
                 fetchLat = lat
                 fetchLon = lon
                 failures = 0
             } catch (_: Exception) {
-                // No signal or the service is busy: the screen says so, and a later fix tries again.
+                // No signal or the service is busy: a later fix tries again.
                 failures++
             } finally {
                 fetching = false
@@ -204,7 +194,6 @@ object RoadInfo {
             [out:json][timeout:20];
             (
               way(around:$RADIUS_M,$lat,$lon)[highway~"^($roads)$"];
-              node(around:$RADIUS_M,$lat,$lon)[highway=speed_camera];
             );
             out tags geom;
         """.trimIndent()
@@ -227,11 +216,10 @@ object RoadInfo {
     private fun parse(text: String) {
         val root = JSONObject(text)
         // A busy server can answer "OK" with part or none of the data plus a remark. Don't let that
-        // wipe the cameras already known.
+        // wipe the roads already known.
         if (root.optString("remark").contains("error", ignoreCase = true)) throw IllegalStateException("Road data incomplete")
         val elements = root.getJSONArray("elements")
         val newWays = ArrayList<Way>()
-        val newCams = ArrayList<Camera>()
         for (i in 0 until elements.length()) {
             val e = elements.getJSONObject(i)
             val tags = e.optJSONObject("tags") ?: JSONObject()
@@ -245,14 +233,9 @@ object RoadInfo {
                     }
                     if (pts.size >= 2) newWays.add(Way(pts, limitMph(tags)))
                 }
-                "node" -> newCams.add(Camera(e.getLong("id"), e.getDouble("lat"), e.getDouble("lon")))
             }
         }
         ways = newWays
-        // Add anything newer from the server to the stored list.
-        val known = stored
-        val ids = known.mapTo(HashSet()) { it.id }
-        cameras = known + newCams.filter { it.id !in ids }
     }
 
     /** UK limits as mapped in OpenStreetMap. Unknown roads show no limit rather than a guess. */

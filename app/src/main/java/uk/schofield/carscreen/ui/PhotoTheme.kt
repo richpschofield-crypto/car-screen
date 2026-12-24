@@ -539,7 +539,7 @@ private fun carPhoto(which: String, fallback: Int, version: Int): ImageBitmap {
 }
 
 @Composable
-fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit) {
+fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit, onTripFuel: () -> Unit = {}) {
     val photos = listOf(
         carPhoto("front", R.drawable.car_front, prefs.carPhotosVersion) to "Front",
         carPhoto("rear", R.drawable.car_rear, prefs.carPhotosVersion) to "Rear",
@@ -557,6 +557,11 @@ fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit) {
                 Spacer(Modifier.width(14.dp))
                 Text("Astra Sports Tourer", color = Sub, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
+                GlassPanel(Modifier.clickable { onTripFuel() }, corner = 14) {
+                    Text("Trip and fuel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))
+                }
+                Spacer(Modifier.width(12.dp))
                 GlassPanel(Modifier.clickable { onBack() }, corner = 14) {
                     Text("Back", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))

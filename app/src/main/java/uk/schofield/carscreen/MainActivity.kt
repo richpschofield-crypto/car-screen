@@ -50,6 +50,10 @@ import uk.schofield.carscreen.ui.MediaPopout
 import uk.schofield.carscreen.ui.RoadTax
 import uk.schofield.carscreen.ui.TaxReminderCard
 import uk.schofield.carscreen.nav.GoogleNav
+import uk.schofield.carscreen.trip.Fill
+import uk.schofield.carscreen.trip.TripLog
+import uk.schofield.carscreen.ui.FillUpDialog
+import uk.schofield.carscreen.ui.TripFuelScreen
 import uk.schofield.carscreen.ui.NavigatingScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -75,7 +79,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS }
+private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS, TRIP_FUEL }
 
 class MainActivity : ComponentActivity() {
 
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
         prefs = CarLink.prefs(this)
         obd = CarLink.obd(this)
         gps = CarLink.gps(this)
+        TripLog.load(this)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -224,7 +229,12 @@ class MainActivity : ComponentActivity() {
                     val kmh = obd.live.value.speedKmh ?: gps.kmh.value ?: 0.0
                     val beforeFill = smoother.sample(raw, moving = kmh > 1.0)
                     fuelLevel = smoother.level
-                    if (beforeFill != null) prefs.fuelBeforeFillRaw = beforeFill.toFloat()
+                    if (beforeFill != null) {
+                        prefs.fuelBeforeFillRaw = beforeFill.toFloat()
+                        val was = Fuel.calibrated(beforeFill, prefs)
+                        val now = Fuel.calibrated(smoother.level, prefs)
+                        if (was != null && now != null) TripLog.fillSpotted(was, now)
+                    }
                     // Remember the level every so often, so the gauge starts from it next time.
                     if (beforeFill != null || ticks++ % 15 == 0) smoother.level?.let { prefs.fuelLastRaw = it.toFloat() }
                 } else smoother.pause()
@@ -251,7 +261,7 @@ class MainActivity : ComponentActivity() {
         CompositionLocalProvider(LocalPalette provides paletteFor(prefs.colourMode, prefs.look)) {
             BackHandler(enabled = permitted && page != mainPage) {
                 page = when (page) {
-                    Page.SETTINGS, Page.CAR_CHECK, Page.DRIVING -> mainPage
+                    Page.SETTINGS, Page.CAR_CHECK, Page.DRIVING, Page.TRIP_FUEL -> mainPage
                     else -> Page.SETTINGS
                 }
             }
@@ -261,6 +271,11 @@ class MainActivity : ComponentActivity() {
             // Which service's controls are popped out, if any. Changing screen closes them.
             var mediaOpen by remember { mutableStateOf<MediaService?>(null) }
             LaunchedEffect(page, navigating) { mediaOpen = null }
+            val trips by TripLog.view.collectAsState()
+            val parked = (dash.speedKmh ?: 0.0) < 3.0
+            var addingFill by remember { mutableStateOf(false) }
+            var editingFill by remember { mutableStateOf<Fill?>(null) }
+            LaunchedEffect(page) { addingFill = false; editingFill = null }
             BackHandler(enabled = mediaOpen != null) { mediaOpen = null }
             if (!permitted) {
                 PermissionScreen { launcher.launch(neededPermissions) }
@@ -295,7 +310,7 @@ class MainActivity : ComponentActivity() {
                     onSettings = { page = Page.SETTINGS },
                 )
             } else if (page == Page.CAR_CHECK) {
-                CarCheckScreen(prefs = prefs, dash = dash, onBack = { page = mainPage })
+                CarCheckScreen(prefs = prefs, dash = dash, onBack = { page = mainPage }, onTripFuel = { page = Page.TRIP_FUEL })
             } else MaybePhoto(photo) { when (page) {
                 Page.HOME, Page.CAR_CHECK -> {}
                 Page.DRIVING -> {
@@ -307,8 +322,18 @@ class MainActivity : ComponentActivity() {
                         onSettings = { page = Page.SETTINGS },
                         onHome = if (photo) ({ page = Page.HOME }) else null,
                         onMedia = { mediaOpen = it },
+                        onTripFuel = { page = Page.TRIP_FUEL },
                     )
                 }
+                Page.TRIP_FUEL -> TripFuelScreen(
+                    v = trips,
+                    miles = prefs.unit == SpeedUnit.MPH,
+                    parked = parked,
+                    onBack = { page = mainPage },
+                    onResetTrip = { TripLog.resetTrip() },
+                    onAdd = { addingFill = true },
+                    onOpenFill = { editingFill = it },
+                )
                 Page.SETTINGS -> SettingsScreen(
                     prefs = prefs,
                     status = status,
@@ -321,6 +346,7 @@ class MainActivity : ComponentActivity() {
                     onHomeSettings = { openSettings(Settings.ACTION_HOME_SETTINGS) },
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
                     onCameraAlerts = { page = Page.CAMERA_ALERTS },
+                    onTripFuel = { page = Page.TRIP_FUEL },
                     overlayAllowed = overlayAllowed,
                     onOverlaySettings = { openOverlaySettings() },
                     onMediaAccess = { openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
@@ -364,6 +390,29 @@ class MainActivity : ComponentActivity() {
             val today = java.time.LocalDate.now()
             if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0 && RoadTax.showNow(prefs, today)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TaxReminderCard(prefs, today) }
+            }
+            // Fill-ups: asked about once when the gauge jumps, or opened from the Trip and fuel page. Only while stopped.
+            val asked = trips.pending?.takeIf { onMain && !it.later && !navigating && mediaOpen == null }
+            val tank = prefs.tankLitres.toDouble()
+            val opened = editingFill
+            if (parked && opened != null) {
+                androidx.compose.runtime.key(opened) {
+                    FillUpDialog(
+                        pending = null, editing = opened, tankLitres = tank,
+                        onSave = { l, p, b, _, _ -> TripLog.changeFill(opened, l, p, b); editingFill = null },
+                        onLater = { editingFill = null },
+                        onRemove = { TripLog.removeFill(opened); editingFill = null },
+                    )
+                }
+            } else if (parked && !startupPending && (addingFill || asked != null)) {
+                androidx.compose.runtime.key(trips.pending?.at) {
+                    FillUpDialog(
+                        pending = trips.pending, tankLitres = tank,
+                        onSave = { l, p, b, at, km -> TripLog.addFill(l, p, b, at, km); addingFill = false },
+                        onLater = { if (trips.pending != null) TripLog.later(); addingFill = false },
+                        onNoFill = { TripLog.noFill(); addingFill = false },
+                    )
+                }
             }
             // Music, radio or Audible controls over the screen. While navigating they sit low on the
             // right, clear of the directions, the route and the camera warning.

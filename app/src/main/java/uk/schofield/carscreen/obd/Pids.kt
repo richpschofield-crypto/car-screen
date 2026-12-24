@@ -18,6 +18,9 @@ object Pids {
      */
     @Volatile var mapMaxKpa: Int? = null
     const val COOLANT = 0x05
+    const val LOAD = 0x04
+    const val AIR = 0x10
+    const val DISTANCE = 0x31
     const val MAP = 0x0B
     const val BARO = 0x33
     const val VOLTS = 0x42

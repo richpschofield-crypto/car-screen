@@ -50,6 +50,11 @@ data class LiveData(
     val volts: Double? = null,
     /** Turbo boost above outside air pressure, in bar (0 when not boosting). */
     val boostBar: Double? = null,
+    /** Air going into the engine (g/s) and engine load (%), for working out fuel use. */
+    val airGps: Double? = null,
+    val loadPct: Double? = null,
+    /** The car's own distance counter, in whole km. */
+    val distanceKm: Double? = null,
 )
 
 data class ScanLine(val pid: Int, val name: String, val value: String, val raw: String)
@@ -522,6 +527,9 @@ class ObdManager(private val context: Context) {
             var outside = prev.outsideC
             var volts = prev.volts
             var boost = prev.boostBar
+            var air = prev.airGps
+            var load = prev.loadPct
+            var distance = prev.distanceKm
             if (rpm != null || speed != null) {
                 if (Pids.FUEL_LEVEL in supportedPids && (fuel == null || n % 10 == 0)) {
                     readPid(Pids.FUEL_LEVEL)?.let { fuel = it }
@@ -531,6 +539,10 @@ class ObdManager(private val context: Context) {
                     if (baro == null || n % 60 == 0) baro = if (Pids.BARO in supportedPids) readPid(Pids.BARO) ?: baro else 101.3
                     readPid(Pids.MAP)?.let { map -> boost = ((map - (baro ?: 101.3)) / 100.0).coerceAtLeast(0.0) }
                 }
+                // Fuel use needs these about once a second; taken in turns to keep the dials quick.
+                if (n % 4 == 1 && Pids.LOAD in supportedPids) load = readPid(Pids.LOAD) ?: load
+                if (n % 4 == 3 && Pids.AIR in supportedPids) air = readPid(Pids.AIR) ?: air
+                if (Pids.DISTANCE in supportedPids && (n % 150 == 8 || (distance == null && n % 10 == 8))) distance = readPid(Pids.DISTANCE) ?: distance
                 if (n % 15 == 5) {
                     if (Pids.COOLANT in supportedPids) coolant = readPid(Pids.COOLANT) ?: coolant
                     if (Pids.OUTSIDE in supportedPids) outside = readPid(Pids.OUTSIDE) ?: outside
@@ -600,6 +612,7 @@ class ObdManager(private val context: Context) {
             _live.value = LiveData(
                 rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
                 coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,
+                airGps = air, loadPct = load, distanceKm = distance,
             )
             n++
         }
@@ -713,6 +726,8 @@ class ObdManager(private val context: Context) {
         for (l in s.lines) sb.append("01%02X  %-36s %-16s [%s]\n".format(Locale.UK, l.pid, l.name, l.value, l.raw))
         return sb.toString()
     }
+
+    fun distanceSupported(): Boolean = Pids.DISTANCE in supportedPids || supportedPids.isEmpty()
 
     fun fuelSupported(): Boolean = Pids.FUEL_LEVEL in supportedPids
 

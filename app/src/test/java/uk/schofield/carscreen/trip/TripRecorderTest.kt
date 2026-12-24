@@ -1,0 +1,162 @@
+package uk.schofield.carscreen.trip
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class TripRecorderTest {
+    private val tank = 56.0
+    private val min = 60_000L
+
+    private fun TripRecorder.drive(from: Long, seconds: Int, r: Reading): Long {
+        for (i in 1..seconds) tick(from + i * 1000L, 1.0, r)
+        return from + seconds * 1000L
+    }
+    private val idle = Reading(true, rpm = 771.0, obdKmh = 0.0, airGps = 6.9, loadPct = 29.0, counterKm = 1000.0)
+    private val cruise = Reading(true, rpm = 1900.0, obdKmh = 96.0, airGps = 25.0, loadPct = 60.0, counterKm = 1000.0)
+
+    @Test fun engineEstimateIsSensible() {
+        // The Astra's own idle reading; a warm 1.6 diesel idles on roughly half a litre an hour.
+        assertEquals(0.5, TripMaths.litresPerHour(6.9, 29.0), 0.05)
+        assertEquals(0.0, TripMaths.litresPerHour(20.0, 0.0), 0.0) // coasting in gear
+    }
+
+    @Test fun tankFiguresMatchTheCarScans() {
+        // Brimmed at 18938 km; later the car read 19395 km and 42.4%, which is 49.2% on the gauge.
+        val r = TripRecorder()
+        r.addFill(9_000_000, 50.0, 1.50, true, null, tank, at = 1000, counterThen = 18938.0)
+        r.tick(10_000_000, 1.0, idle.copy(counterKm = 19395.0))
+        val v = r.view((42.4 - 9.7) / (76.1 - 9.7) * 100, tank)
+        assertEquals(284.0, v.tankKm!! / TripMaths.KM_PER_MILE, 0.5)
+        assertEquals(28.4, v.tankLitres!!, 0.1)
+        assertEquals(45.4, v.tankEconomy!!.mpg, 0.3)
+        assertEquals(42.6, v.tankCost!!, 0.2)
+        assertEquals(276.0, v.rangeKm!! / TripMaths.KM_PER_MILE, 3.0)
+    }
+
+    @Test fun brimToBrimUsesTheRealLitres() {
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.addFill(1, 50.0, 1.5, true, 100.0, tank)
+        r.tick(100 * min, 1.0, idle.copy(counterKm = 1700.0))
+        r.fillSpotted(200 * min, 20.0, 98.0)
+        r.addFill(210 * min, 42.0, 1.6, true, 98.0, tank)
+        val (_, e) = r.view(98.0, tank).fills[1]
+        assertTrue(e!!.exact)
+        assertEquals(TripMaths.mpg(700.0, 42.0), e.mpg, 0.001)
+        assertEquals(1.6, r.price()!!, 0.0)
+        assertNull(r.state.pending)
+    }
+
+    @Test fun partFillAllowsForTheGauge() {
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.addFill(1, 50.0, 1.5, true, 100.0, tank)
+        r.tick(100 * min, 1.0, idle.copy(counterKm = 1500.0))
+        r.fillSpotted(200 * min, 40.0, 75.0)
+        r.addFill(200 * min, 19.6, 1.5, false, 75.0, tank)
+        val e = r.view(75.0, tank).fills[1].second!!
+        assertFalse(e.exact)
+        assertEquals(33.6, e.litres, 0.001) // 100% down to 40% of 56 litres
+    }
+
+    @Test fun aTripAddsUpAndUsesTheNewestPrice() {
+        val r = TripRecorder()
+        r.addFill(1, 50.0, 1.50, true, 100.0, tank)
+        r.drive(10 * min, 1800, cruise)
+        val v = r.view(90.0, tank)
+        assertEquals(48.0, v.trip!!.km, 0.01)
+        val expected = TripMaths.litresPerHour(25.0, 60.0) / 2
+        assertEquals(expected, v.tripLitres!!, 0.01)
+        assertEquals(expected * 1.5, v.tripCost!!, 0.01)
+        r.addFill(41 * min, 10.0, 1.80, false, 90.0, tank)
+        assertEquals(expected * 1.8, r.view(90.0, tank).tripCost!!, 0.01)
+    }
+
+    @Test fun shortStopsStayInTheTripLongOnesEndIt() {
+        val r = TripRecorder()
+        var t = r.drive(0, 600, cruise)
+        val start = r.state.trip!!.startAt
+        val off = Reading(false)
+        t = r.drive(t, 10 * 60, off)
+        t = r.drive(t, 60, cruise)
+        assertEquals(start, r.state.trip!!.startAt)
+        t = r.drive(t, 16 * 60, off)
+        assertNull(r.state.trip)
+        assertEquals(1, r.state.past.size)
+        assertFalse(r.view(null, tank).tripRunning)
+        r.drive(t, 60, cruise)
+        assertTrue(r.state.trip!!.startAt > start)
+    }
+
+    @Test fun oldTripsKeepTheirPrice() {
+        val r = TripRecorder()
+        r.addFill(1, 50.0, 1.50, true, 100.0, tank)
+        val t = r.drive(10 * min, 600, cruise)
+        r.drive(t, 16 * 60, Reading(false))
+        val cost = r.view(90.0, tank).tripCost!!
+        r.addFill(60 * min, 10.0, 1.80, false, 90.0, tank)
+        assertEquals(cost, r.view(90.0, tank).tripCost!!, 0.0001)
+    }
+
+    @Test fun gpsBridgesAGapButNeverStartsATrip() {
+        val r = TripRecorder()
+        val train = Reading(false, gpsKmh = 100.0)
+        var t = r.drive(0, 600, train)
+        assertNull(r.state.trip)
+        t = r.drive(t, 600, cruise)
+        val km = r.state.trip!!.km
+        r.drive(t, 60, train)
+        assertEquals(km + 100.0 / 60, r.state.trip!!.km, 0.01)
+        assertTrue(r.view(null, tank).tripLitres!! > r.state.trip!!.modelL)
+    }
+
+    @Test fun tabletLeftBehindOnATrainStopsCounting() {
+        val r = TripRecorder()
+        val t = r.drive(0, 60, cruise)
+        r.drive(t, 3600, Reading(false, gpsKmh = 100.0))
+        assertTrue(r.state.past.sumOf { it.km } + (r.state.trip?.km ?: 0.0) < 20)
+    }
+
+    @Test fun drivingWithTheScreenOffStillCountsForTheTank() {
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.addFill(1, 50.0, 1.5, true, 100.0, tank)
+        r.tick(1000 * min, 1.0, idle.copy(counterKm = 1200.0))
+        assertEquals(200.0, r.view(70.0, tank).tankKm!!, 0.0)
+        r.tick(1001 * min, 1.0, idle.copy(counterKm = 0.0))   // garage cleared the codes
+        r.tick(1002 * min, 1.0, idle.copy(counterKm = 30.0))
+        assertEquals(230.0, r.view(70.0, tank).tankKm!!, 0.0)
+    }
+
+    @Test fun aFillTypedByHandIsNotAskedForAgain() {
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.addFill(min, 28.0, 1.5, false, 20.0, tank)
+        assertEquals(70.0, r.state.fills[0].levelPct!!, 0.001)
+        r.fillSpotted(5 * min, 20.0, 70.0)
+        assertNull(r.state.pending)
+        r.fillSpotted(500 * min, 20.0, 70.0)
+        assertNotNull(r.state.pending)
+    }
+
+    @Test fun estimateIsCorrectedAgainstRealFuel() {
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.addFill(1, 50.0, 1.5, true, 100.0, tank)
+        r.drive(min, 7200, cruise)                             // 192 km, estimated ~7.6 litres
+        val seen = r.state.totals.modelL
+        r.tick(300 * min, 1.0, cruise.copy(counterKm = 1192.0))
+        r.addFill(301 * min, seen * 1.2, 1.5, true, 100.0, tank)
+        assertEquals(1.2, TripMaths.correction(r.state.fills, r.state.totals, null, tank), 0.01)
+    }
+
+    @Test fun pricesInPenceOrPounds() {
+        assertEquals(1.459, TripMaths.pricePerLitre(145.9), 1e-9)
+        assertEquals(1.459, TripMaths.pricePerLitre(1.459), 1e-9)
+    }
+
+    @Test fun nothingKnownShowsNothing() {
+        val v = TripRecorder().view(null, tank)
+        assertNull(v.trip); assertNull(v.tripCost); assertNull(v.tankKm); assertNull(v.rangeKm)
+    }
+}

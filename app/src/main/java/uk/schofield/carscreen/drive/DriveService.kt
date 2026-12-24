@@ -97,6 +97,7 @@ class DriveService : Service() {
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         RoadInfo.loadStoredCameras(applicationContext, scope)
         startGps()
+        uk.schofield.carscreen.trip.TripLog.run(applicationContext, scope)
         tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (_: Exception) { null }
         RoadInfo.onCameraAlert = { tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 700) }
         // Over the limit near a camera: a quicker double beep.

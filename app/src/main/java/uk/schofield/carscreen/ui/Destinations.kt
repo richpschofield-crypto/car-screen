@@ -46,7 +46,7 @@ import uk.schofield.carscreen.Prefs
 
 /** Home, Work and a search box. Going anywhere opens Google Maps navigation. */
 @Composable
-fun DestinationBar(prefs: Prefs, onGo: (String) -> Unit, modifier: Modifier = Modifier) {
+fun DestinationBar(prefs: Prefs, onGo: (String) -> Unit, modifier: Modifier = Modifier, onCar: (() -> Unit)? = null) {
     val p = LocalPalette.current
     var editing by remember { mutableStateOf<String?>(null) } // "home" or "work"
     var search by remember { mutableStateOf("") }
@@ -70,6 +70,7 @@ fun DestinationBar(prefs: Prefs, onGo: (String) -> Unit, modifier: Modifier = Mo
         PlaceButton("Work", prefs.workAddress.isNotBlank(),
             onTap = { if (prefs.workAddress.isBlank()) editing = "work" else onGo(prefs.workAddress) },
             onHold = { editing = "work" })
+        onCar?.let { PlaceButton("Car", true, onTap = it, onHold = it) }
         Box(
             Modifier
                 .weight(1f)

@@ -219,10 +219,11 @@ fun DrivingScreen(
     onSettings: () -> Unit,
     onHome: (() -> Unit)? = null,
     onMedia: (MediaService) -> Unit = {},
+    onTripFuel: () -> Unit = {},
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth < 900.dp) CompactDrivingScreen(prefs, dash, road, onSettings)
-        else FullDrivingScreen(prefs, dash, road, onGo, onSettings, onHome, onMedia)
+        else FullDrivingScreen(prefs, dash, road, onGo, onSettings, onHome, onMedia, onTripFuel)
     }
 }
 
@@ -383,6 +384,7 @@ private fun FullDrivingScreen(
     onSettings: () -> Unit,
     onHome: (() -> Unit)?,
     onMedia: (MediaService) -> Unit,
+    onTripFuel: () -> Unit,
 ) {
     val p = LocalPalette.current
     val unitLabel = if (prefs.unit == SpeedUnit.MPH) "mph" else "km/h"
@@ -419,11 +421,11 @@ private fun FullDrivingScreen(
 
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
             when (prefs.layout) {
-                Layout.MAP_ONLY -> MapArea(prefs, road, onGo, Modifier.fillMaxSize()) {
+                Layout.MAP_ONLY -> MapArea(prefs, road, onGo, onTripFuel, Modifier.fillMaxSize()) {
                     SpeedPill(speedShown, unitLabel, Modifier.align(Alignment.BottomEnd).padding(16.dp))
                 }
                 Layout.MAP_GAUGES -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    MapArea(prefs, road, onGo, Modifier.weight(1.25f).fillMaxHeight())
+                    MapArea(prefs, road, onGo, onTripFuel, Modifier.weight(1.25f).fillMaxHeight())
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
                             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -431,7 +433,7 @@ private fun FullDrivingScreen(
                                 SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                FuelBar(dash.fuelPct, Modifier.weight(1f))
+                                FuelBar(dash.fuelPct, Modifier.weight(1f).clickable { onTripFuel() })
                                 BoostBar(dash.boostBar, Modifier.weight(1f))
                             }
                         } else {
@@ -444,7 +446,7 @@ private fun FullDrivingScreen(
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                             RevDial(dash.rpm, Modifier.weight(1f))
                             Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                FuelBar(dash.fuelPct, Modifier.fillMaxWidth())
+                                FuelBar(dash.fuelPct, Modifier.fillMaxWidth().clickable { onTripFuel() })
                                 BoostBar(dash.boostBar, Modifier.fillMaxWidth())
                             }
                             SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
@@ -493,12 +495,13 @@ private fun MapArea(
     prefs: Prefs,
     road: RoadState,
     onGo: (String) -> Unit,
+    onTripFuel: () -> Unit,
     modifier: Modifier,
     extra: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
     val limit = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
     MapPanel(nightMode = prefs.colourMode == ColourMode.NIGHT || prefs.look == Look.RACING, racing = prefs.look == Look.RACING, modifier = modifier) {
-        DestinationBar(prefs, onGo, Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp))
+        DestinationBar(prefs, onGo, Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), onCar = onTripFuel)
         Column(
             Modifier.align(Alignment.BottomStart).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -528,6 +531,7 @@ fun SettingsScreen(
     onOverlaySettings: () -> Unit,
     onMediaAccess: () -> Unit = {},
     onCameraAlerts: () -> Unit = {},
+    onTripFuel: () -> Unit = {},
     customCarPhotos: Boolean = false,
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
@@ -629,6 +633,9 @@ fun SettingsScreen(
                     onCancel = { brimDialog = false },
                 )
             }
+        }
+        SettingRow("Trip and fuel", "Your trip, what it cost, and your fuel log. You can also tap Car on the map, or the fuel bar.") {
+            ActionButton("Open", onClick = onTripFuel)
         }
         SettingRow("Car scan", "Lists every reading your car reports. Run it parked with the engine running.") {
             ActionButton("Open car scan", enabled = status == PlugStatus.CONNECTED, onClick = onCarScan)

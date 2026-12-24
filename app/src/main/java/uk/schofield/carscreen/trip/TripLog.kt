@@ -79,10 +79,12 @@ internal object TripStore {
     private fun JSONObject.dbl(k: String): Double? = if (has(k)) getDouble(k) else null
     private fun <T> JSONArray.map(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
 
+    // "fixed" replaces the old "litres", which was saved before the engine estimate was checked against real
+    // fuel. Leaving the old one unread means those trips are worked out again.
     // JSONObject.put leaves a key out when the value is null.
     private fun trip(t: Trip) = JSONObject().put("start", t.startAt).put("last", t.lastActive).put("km", t.km)
-        .put("mKm", t.modelKm).put("mL", t.modelL).put("litres", t.litres as Any?).put("price", t.price as Any?)
-    private fun trip(o: JSONObject) = Trip(o.getLong("start"), o.getLong("last"), o.getDouble("km"), o.getDouble("mKm"), o.getDouble("mL"), o.dbl("litres"), o.dbl("price"))
+        .put("mKm", t.modelKm).put("mL", t.modelL).put("fixed", t.litres as Any?).put("price", t.price as Any?)
+    private fun trip(o: JSONObject) = Trip(o.getLong("start"), o.getLong("last"), o.getDouble("km"), o.getDouble("mKm"), o.getDouble("mL"), o.dbl("fixed"), o.dbl("price"))
 
     private fun fill(f: Fill) = JSONObject().put("at", f.at).put("litres", f.litres).put("price", f.price).put("brim", f.brim)
         .put("level", f.levelPct as Any?).put("odo", f.odoKm as Any?).put("mKm", f.modelKm).put("mL", f.modelL)

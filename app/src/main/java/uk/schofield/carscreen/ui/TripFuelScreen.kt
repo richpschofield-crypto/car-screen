@@ -94,16 +94,18 @@ fun TripFuelScreen(
                 }
                 val t = v.trip
                 val l = v.tripLitres
+                // The engine estimate means nothing until there's real fuel to check it against.
+                val waiting = if (v.fills.isEmpty()) "Add a fill-up to see this" else "Shows once you've used about 5 litres"
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Figure("Distance", t?.let { f1(dist(it.km)) }, unit,
                         t?.let { "Started " + clockTime.format(local(it.startAt)) + if (v.tripRunning) "" else ", " + day.format(local(it.startAt)) } ?: "Starts when you drive off", Modifier.weight(1f))
                     // Too short a run gives silly figures, so wait for a mile or so.
                     Figure("Average, about", if (t != null && l != null && t.km > 2 && l > 0.05) f1(TripMaths.mpg(t.km, l)) else null, "mpg",
-                        v.lastFiveMpg?.let { "Last trips: ${f1(it)} mpg" } ?: "Shows after a mile or so", Modifier.weight(1f))
+                        v.lastFiveMpg?.let { "Last trips: ${f1(it)} mpg" } ?: if (t != null && l == null) waiting else "Shows after a mile or so", Modifier.weight(1f))
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Figure("Fuel used, about", l?.let(::f1), "litres", "Worked out from the engine", Modifier.weight(1f))
-                    Figure("Trip cost, about", v.tripCost?.let(::pounds), "", (t?.price ?: v.price)?.let { "At ${pence(it)} a litre" } ?: "Add a fill-up to see this", Modifier.weight(1f))
+                    Figure("Fuel used, about", l?.let(::f1), "litres", if (t != null && l == null) waiting else "From the engine and fuel gauge", Modifier.weight(1f))
+                    Figure("Trip cost, about", v.tripCost?.let(::pounds), "", if (t != null && l == null) waiting else (t?.price ?: v.price)?.let { "At ${pence(it)} a litre" } ?: "Add a fill-up to see this", Modifier.weight(1f))
                 }
             }
             // This tank and the log

@@ -14,6 +14,12 @@ class TripRecorderTest {
     private val idle = Reading(true, rpm = 771.0, obdKmh = 0.0, airGps = 6.9, loadPct = 29.0, counterKm = 1000.0)
     private val cruise = Reading(true, rpm = 1900.0, obdKmh = 96.0, airGps = 25.0, loadPct = 60.0, counterKm = 1000.0)
 
+    /** A log with one finished tank in it that agreed with the engine estimate. The newest price is £1.50. */
+    private fun checked() = TripRecorder(TripState(
+        totals = Totals(1000.0, 1000.0, 800.0, 40.0),
+        fills = listOf(Fill(-2, 50.0, 1.40, true, 100.0, 200.0), Fill(-1, 40.0, 1.50, true, 100.0, 1000.0, 800.0, 40.0)),
+    ))
+
     @Test fun engineEstimateIsSensible() {
         // The Astra's own idle reading; a warm 1.6 diesel idles on roughly half a litre an hour.
         assertEquals(0.5, TripMaths.litresPerHour(6.9, 29.0), 0.05)
@@ -60,8 +66,7 @@ class TripRecorderTest {
     }
 
     @Test fun aTripAddsUpAndUsesTheNewestPrice() {
-        val r = TripRecorder()
-        r.addFill(1, 50.0, 1.50, true, 100.0, tank)
+        val r = checked()
         r.drive(10 * min, 1800, cruise)
         val v = r.view(90.0, tank)
         assertEquals(48.0, v.trip!!.km, 0.01)
@@ -89,8 +94,7 @@ class TripRecorderTest {
     }
 
     @Test fun oldTripsKeepTheirPrice() {
-        val r = TripRecorder()
-        r.addFill(1, 50.0, 1.50, true, 100.0, tank)
+        val r = checked()
         val t = r.drive(10 * min, 600, cruise)
         r.drive(t, 16 * 60, Reading(false))
         val cost = r.view(90.0, tank).tripCost!!
@@ -99,7 +103,7 @@ class TripRecorderTest {
     }
 
     @Test fun gpsBridgesAGapButNeverStartsATrip() {
-        val r = TripRecorder()
+        val r = checked()
         val train = Reading(false, gpsKmh = 100.0)
         var t = r.drive(0, 600, train)
         assertNull(r.state.trip)
@@ -147,7 +151,7 @@ class TripRecorderTest {
         val seen = r.state.totals.modelL
         r.tick(300 * min, 1.0, cruise.copy(counterKm = 1192.0))
         r.addFill(301 * min, seen * 1.2, 1.5, true, 100.0, tank)
-        assertEquals(1.2, TripMaths.correction(r.state.fills, r.state.totals, null, tank), 0.01)
+        assertEquals(1.2, TripMaths.correction(r.state.fills, r.state.totals, null, null, tank)!!, 0.01)
     }
 
     @Test fun pricesInPenceOrPounds() {
@@ -158,5 +162,39 @@ class TripRecorderTest {
     @Test fun nothingKnownShowsNothing() {
         val v = TripRecorder().view(null, tank)
         assertNull(v.trip); assertNull(v.tripCost); assertNull(v.tankKm); assertNull(v.rangeKm)
+    }
+
+    /** The drive of 24 December: 34.3 miles showed 82.7 mpg, when the tank was averaging about 45. */
+    private fun christmasEve() = TripRecorder(TripState(
+        totals = Totals(19506.0, 19506.0, 55.2, 1.885),
+        past = listOf(Trip(1000, 2000, 55.2, 55.2, 1.885)),
+    ))
+    private val gaugeThen = (33.7 - 9.7) / (76.1 - 9.7) * 100
+
+    @Test fun nothingIsClaimedBeforeAFillUp() {
+        val v = christmasEve().view(gaugeThen, tank)
+        assertNotNull(v.trip)
+        assertNull(v.tripLitres); assertNull(v.tripCost); assertNull(v.lastFiveMpg)
+    }
+
+    @Test fun theChristmasEveTripComesOutRight() {
+        val r = christmasEve()
+        r.addFill(3000, 51.0, 1.79, true, gaugeThen, tank, at = 500, counterThen = 18938.0)
+        val v = r.view(gaugeThen, tank)
+        assertEquals(44.9, v.tankEconomy!!.mpg, 0.2)
+        assertEquals(44.9, TripMaths.mpg(v.trip!!.km, v.tripLitres!!), 0.2)
+        assertEquals(44.9, v.lastFiveMpg!!, 0.2)
+        assertEquals(6.22, v.tripCost!!, 0.05)
+    }
+
+    @Test fun aThriftyTripStillBeatsAThirstyOne() {
+        val r = christmasEve()
+        r.addFill(3000, 51.0, 1.79, true, gaugeThen, tank, at = 500, counterThen = 18938.0)
+        r.drive(10 * min, 1800, cruise.copy(loadPct = 80.0, counterKm = 19506.0))
+        val thirsty = r.view(gaugeThen, tank)
+        r.finishTrip()
+        r.drive(60 * min, 1800, cruise.copy(loadPct = 40.0, counterKm = 19506.0))
+        val thrifty = r.view(gaugeThen, tank)
+        assertTrue(thrifty.tripLitres!! < thirsty.tripLitres!! * 0.7)
     }
 }

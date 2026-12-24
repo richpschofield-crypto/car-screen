@@ -135,8 +135,10 @@ class TripRecorder(var state: TripState = TripState()) {
 
     private var tankLitres = 56.0
 
-    private fun litresFor(t: Trip, tank: Economy?): Double? =
-        TripMaths.tripLitres(t, TripMaths.correction(state.fills, state.totals, tank, tankLitres), tank ?: TripMaths.lastFullTank(state.fills, tankLitres))
+    private fun litresFor(t: Trip, tank: Economy?): Double? {
+        val usual = tank ?: TripMaths.lastFullTank(state.fills, tankLitres)
+        return TripMaths.tripLitres(t, TripMaths.correction(state.fills, state.totals, tank, usual, tankLitres), usual)
+    }
 
     fun view(levelPct: Double?, tankL: Double): TripView {
         tankLitres = tankL
@@ -147,11 +149,11 @@ class TripRecorder(var state: TripState = TripState()) {
         val usual = tank ?: TripMaths.lastFullTank(s.fills, tankL)
         val trip = s.trip ?: s.past.firstOrNull()
         val litres = trip?.let { litresFor(it, tank) }
-        val five = s.past.take(5).filter { it.litres != null && it.litres > 0 }
+        val five = s.past.take(5).mapNotNull { t -> litresFor(t, tank)?.takeIf { it > 0 }?.let { t.km to it } }
         return TripView(
             trip = trip, tripRunning = s.trip != null, tripLitres = litres,
             tripCost = litres?.let { l -> (trip.price ?: price())?.times(l) },
-            lastFiveMpg = if (five.isEmpty()) null else TripMaths.mpg(five.sumOf { it.km }, five.sumOf { it.litres!! }),
+            lastFiveMpg = if (five.isEmpty()) null else TripMaths.mpg(five.sumOf { it.first }, five.sumOf { it.second }),
             price = price(),
             tankKm = since?.first, tankLitres = since?.second, tankEconomy = tank,
             tankCost = since?.let { (_, l) -> last?.price?.times(l) },

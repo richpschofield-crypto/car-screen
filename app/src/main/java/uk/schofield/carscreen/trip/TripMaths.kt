@@ -31,7 +31,7 @@ data class Totals(val odoKm: Double? = null, val counterKm: Double? = null, val 
 data class Trip(
     val startAt: Long, val lastActive: Long,
     val km: Double = 0.0, val modelKm: Double = 0.0, val modelL: Double = 0.0,
-    /** Fixed once the trip is over, so later fill-ups don't rewrite old trips. */
+    /** Fixed once the trip is over, if the estimate could be checked by then. Until it can be, litres stays null. */
     val litres: Double? = null, val price: Double? = null,
 )
 
@@ -53,6 +53,7 @@ object TripMaths {
     private const val MIN_TANK_L = 5.0
     private const val MIN_TANK_KM = 50.0
     private const val MIN_MODEL_KM = 150.0
+    private const val MIN_FIRST_KM = 5.0
 
     fun mpg(km: Double, litres: Double) = (km / KM_PER_MILE) / (litres / L_PER_GALLON)
 
@@ -82,24 +83,28 @@ object TripMaths {
     fun lastFullTank(fills: List<Fill>, tankL: Double): Economy? =
         (fills.size - 2 downTo 0).firstNotNullOfOrNull { between(fills, it, tankL) }
 
-    /** How far the engine estimate is out, judged by real litres where there are any, else by the gauge. */
-    fun correction(fills: List<Fill>, totals: Totals, tank: Economy?, tankL: Double): Double {
-        fun ratio(e: Economy, km: Double, l: Double) =
-            if (km < MIN_MODEL_KM || l <= 0) null else (e.lPerKm / (l / km)).coerceIn(0.6, 1.6)
+    /**
+     * How far the engine estimate is out, judged by real litres where there are any, else by the gauge.
+     * Until there's enough driving recorded alongside a tank to compare like with like, everything recorded
+     * so far is set against [usual], the economy of this tank or the last. Null when there's nothing to judge by.
+     */
+    fun correction(fills: List<Fill>, totals: Totals, tank: Economy?, usual: Economy?, tankL: Double): Double? {
+        fun ratio(e: Economy, km: Double, l: Double, minKm: Double) =
+            if (km < minKm || l <= 0) null else (e.lPerKm / (l / km)).coerceIn(0.4, 3.0)
         for (i in fills.size - 2 downTo 0) {
             val e = between(fills, i, tankL) ?: continue
-            ratio(e, fills[i + 1].modelKm - fills[i].modelKm, fills[i + 1].modelL - fills[i].modelL)?.let { return it }
+            ratio(e, fills[i + 1].modelKm - fills[i].modelKm, fills[i + 1].modelL - fills[i].modelL, MIN_MODEL_KM)?.let { return it }
         }
         val last = fills.lastOrNull()
         if (tank != null && last != null && tank.litres >= 10)
-            ratio(tank, totals.modelKm - last.modelKm, totals.modelL - last.modelL)?.let { return it }
-        return 1.0
+            ratio(tank, totals.modelKm - last.modelKm, totals.modelL - last.modelL, MIN_MODEL_KM)?.let { return it }
+        return usual?.let { ratio(it, totals.modelKm, totals.modelL, MIN_FIRST_KM) }
     }
 
-    /** Litres for a trip: the engine estimate, plus the usual economy for any stretch the plug missed. */
-    fun tripLitres(t: Trip, correction: Double, usual: Economy?): Double? {
+    /** Litres for a trip: the corrected engine estimate, plus the usual economy for any stretch the plug missed. */
+    fun tripLitres(t: Trip, correction: Double?, usual: Economy?): Double? {
         t.litres?.let { return it }
-        val seen = t.modelL * correction
+        val seen = t.modelL * (correction ?: return null)
         val missed = (t.km - t.modelKm).coerceAtLeast(0.0)
         if (missed < 0.05) return seen
         val rate = usual?.lPerKm ?: if (t.modelKm > 1) seen / t.modelKm else return null

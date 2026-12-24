@@ -47,8 +47,8 @@ import uk.schofield.carscreen.drive.RoadInfo
 import uk.schofield.carscreen.media.Media
 import uk.schofield.carscreen.media.MediaService
 import uk.schofield.carscreen.ui.MediaPopout
-import uk.schofield.carscreen.ui.RoadTax
-import uk.schofield.carscreen.ui.TaxReminderCard
+import uk.schofield.carscreen.ui.Reminder
+import uk.schofield.carscreen.ui.ReminderCard
 import uk.schofield.carscreen.nav.GoogleNav
 import uk.schofield.carscreen.trip.Fill
 import uk.schofield.carscreen.trip.TripLog
@@ -386,10 +386,12 @@ class MainActivity : ComponentActivity() {
             } }
 
             val onMain = permitted && (page == Page.HOME || page == Page.DRIVING)
-            // Road tax reminder: only when not navigating and not moving.
+            // Road tax and MOT reminders, one at a time: only when not navigating and not moving.
             val today = java.time.LocalDate.now()
-            if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0 && RoadTax.showNow(prefs, today)) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { TaxReminderCard(prefs, today) }
+            if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0) {
+                Reminder.entries.firstOrNull { it.showNow(prefs, today) }?.let {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ReminderCard(it, prefs, today) }
+                }
             }
             // Fill-ups: asked about once when the gauge jumps, or opened from the Trip and fuel page. Only while stopped.
             val asked = trips.pending?.takeIf { onMain && !it.later && !navigating && mediaOpen == null }

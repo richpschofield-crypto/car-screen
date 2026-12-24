@@ -11,6 +11,9 @@ import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import uk.schofield.carscreen.DueDate
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -592,8 +595,21 @@ fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit, onTripFuel
                     }
                 }
                 GlassPanel(Modifier.width(400.dp).fillMaxHeight()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("CAR CHECK", color = Sub, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val today = java.time.LocalDate.now()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Reminder.entries.forEach { r ->
+                                val due = r.date(prefs)
+                                Column(Modifier.weight(1f).background(Color(0x14FFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text("${r.title} due", color = Sub, fontSize = 14.sp)
+                                    Text(
+                                        due?.let { DueDate.short(it) } ?: "Not set",
+                                        color = if (due != null && DueDate.soon(due, today)) Amber else Color.White,
+                                        fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                         CheckRow(if (connected) Color(0xFF6BE38A) else Amber, "Car connection", if (connected) "Connected" else "Not connected", if (connected) "OBD plug talking to the car" else "Start the engine to connect")
                         CheckRow(if (dash.rpm != null) Color(0xFF6BE38A) else Color(0x80FFFFFF), "Revs", dash.rpm?.let { "%,d".format(it.toInt()) } ?: "–", "From the car")
                         CheckRow(
@@ -618,8 +634,6 @@ fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit, onTripFuel
                             when { dash.outsideC == null -> "Not reported yet"; dash.outsideC <= 3 -> "Ice risk"; else -> "From the car's sensor" },
                         )
                         CheckRow(if (dash.boostBar != null) green else grey, "Boost", dash.boostBar?.let { "%.1f bar".format(it) } ?: "–", "Turbo, above outside air pressure")
-                        Spacer(Modifier.weight(1f))
-                        Text("MOT, tax and service reminders arrive in a later stage.", color = Sub, fontSize = 14.sp)
                     }
                 }
             }

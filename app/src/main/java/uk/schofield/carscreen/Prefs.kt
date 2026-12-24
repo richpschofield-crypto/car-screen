@@ -92,6 +92,14 @@ class Prefs(context: Context) {
     fun changeTaxDue(v: String?) { taxDue = v; sp.edit().putString("taxDue", v).apply() }
     fun snoozeTax(day: String) { taxSnoozed = day; sp.edit().putString("taxSnoozed", day).apply() }
 
+    /** The same for the MOT. */
+    var motDue by mutableStateOf(sp.getString("motDue", null))
+        private set
+    var motSnoozed by mutableStateOf(sp.getString("motSnoozed", null))
+        private set
+    fun changeMotDue(v: String?) { motDue = v; sp.edit().putString("motDue", v).apply() }
+    fun snoozeMot(day: String) { motSnoozed = day; sp.edit().putString("motSnoozed", day).apply() }
+
     fun changeLayout(v: Layout) { layout = v; sp.edit().putString("layout", v.name).apply() }
     fun changeGaugeStyle(v: GaugeStyle) { gaugeStyle = v; sp.edit().putString("gaugeStyle", v.name).apply() }
     fun changeUnit(v: SpeedUnit) { unit = v; sp.edit().putString("unit", v.name).apply() }

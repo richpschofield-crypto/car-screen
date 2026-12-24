@@ -667,13 +667,15 @@ fun SettingsScreen(
                 ActionButton(if (mediaAccess) "Change" else "Allow", primary = !mediaAccess, onClick = onMediaAccess)
             }
         }
-        val taxDue = RoadTax.date(prefs)
-        SettingRow(
-            "Road tax",
-            if (taxDue != null) "Due ${RoadTax.text(taxDue)}. Reminds you once a day from four weeks before."
-            else "Set the date it's due and Car Screen will remind you from four weeks before. The date stays on this tablet.",
-        ) {
-            ActionButton(if (taxDue == null) "Set date" else "Change date", primary = taxDue == null) { RoadTax.pick(here, prefs) }
+        Reminder.entries.forEach { r ->
+            val due = r.date(prefs)
+            SettingRow(
+                r.title,
+                if (due != null) "Due ${uk.schofield.carscreen.DueDate.text(due)}. Reminds you once a day from four weeks before."
+                else "Set the date it's due and Car Screen will remind you from four weeks before. The date stays on this tablet.",
+            ) {
+                ActionButton(if (due == null) "Set date" else "Change date", primary = due == null) { r.pick(here, prefs) }
+            }
         }
         SettingRow("Bluetooth", "Turn Bluetooth on if the plug status says it's off.") {
             ActionButton("Bluetooth settings", onClick = onBluetoothSettings)

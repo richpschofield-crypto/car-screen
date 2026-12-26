@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -292,8 +293,9 @@ class LoopHolder(private val context: Context, private val resId: Int) : Texture
 
 // ---------------- Photo home screen ----------------
 
-enum class DockItem { MAPS, MUSIC, RADIO, AUDIBLE, GAUGES, CAR }
+enum class DockItem { MAPS, SOUNDS, RADIO, AUDIBLE, GAUGES, CAR }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun PhotoHomeScreen(
     prefs: Prefs,
@@ -303,6 +305,7 @@ fun PhotoHomeScreen(
     onSetHome: () -> Unit,
     onDock: (DockItem) -> Unit,
     onSettings: () -> Unit,
+    onResume: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val weather by Weather.now.collectAsState()
@@ -361,6 +364,21 @@ fun PhotoHomeScreen(
                 ) {
                     CarAlertStrip(dash)
                     Text("$greeting, Richard", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold)
+                    resumableRoute(prefs)?.let { to ->
+                        GlassPanel(Modifier.combinedClickable(onClick = { onResume(to) }, onLongClick = { prefs.clearRoute() }), corner = 999) {
+                            Row(
+                                Modifier.padding(start = 22.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(uk.schofield.carscreen.nav.ResumeRoute.label(to, prefs.homeAddress, prefs.workAddress), color = Color.White, fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Box(Modifier.background(Amber, RoundedCornerShape(999.dp)).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                    Text("Resume", color = Color(0xFF1A0A04), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                     val homeSet = prefs.homeAddress.isNotBlank()
                     GlassPanel(Modifier.clickable { if (homeSet) onGoHome() else onSetHome() }, corner = 999) {
                         Row(
@@ -412,7 +430,7 @@ fun PhotoHomeScreen(
                     horizontalArrangement = Arrangement.SpaceAround,
                 ) {
                     DockButton(R.drawable.icon_maps, "Maps") { onDock(DockItem.MAPS) }
-                    DockButton(R.drawable.icon_music, "Music", on = playing == MediaService.MUSIC) { onDock(DockItem.MUSIC) }
+                    DockButton(R.drawable.icon_sounds, "BBC Sounds", on = playing == MediaService.SOUNDS) { onDock(DockItem.SOUNDS) }
                     DockButton(R.drawable.icon_radio, "Radio", on = playing == MediaService.RADIO) { onDock(DockItem.RADIO) }
                     DockButton(R.drawable.icon_audible, "Audible", on = playing == MediaService.AUDIBLE) { onDock(DockItem.AUDIBLE) }
                     DockButton(R.drawable.icon_gauges, "Gauges") { onDock(DockItem.GAUGES) }

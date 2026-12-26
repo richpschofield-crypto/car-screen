@@ -21,7 +21,7 @@
 
     <queries>
         <package android:name="com.google.android.apps.maps" />
-        <package android:name="com.apple.android.music" />
+        <package android:name="com.bbc.sounds" />
         <package android:name="com.audible.application" />
     </queries>
 
@@ -62,7 +62,7 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
-        <!-- Needed to see and control what Apple Music and Audible are playing. Notifications aren't read. -->
+        <!-- Needed to see and control what BBC Sounds and Audible are playing. Notifications aren't read. -->
         <service
             android:name=".media.MediaAccessService"
             android:exported="true"

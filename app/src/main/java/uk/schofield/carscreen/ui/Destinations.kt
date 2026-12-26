@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.schofield.carscreen.Prefs
+import uk.schofield.carscreen.nav.ResumeRoute
 
 /** Home, Work and a search box. Going anywhere opens Google Maps navigation. */
 @Composable
@@ -103,6 +104,35 @@ fun DestinationBar(prefs: Prefs, onGo: (String) -> Unit, modifier: Modifier = Mo
             onSave = { if (isHome) prefs.changeHome(it) else prefs.changeWork(it); editing = null },
             onCancel = { editing = null },
         )
+    }
+}
+
+/** The route that can be picked up again, if there is one. Rechecked every minute so it goes when it's too old. */
+@Composable
+fun resumableRoute(prefs: Prefs): String? {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(60_000) } }
+    return ResumeRoute.current(prefs.routeTo, prefs.routeAt, now)
+}
+
+/** Carries on to where you were last heading. Press and hold to remove it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ResumeButton(prefs: Prefs, onGo: (String) -> Unit, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val to = resumableRoute(prefs) ?: return
+    Box(
+        modifier
+            .widthIn(max = 420.dp)
+            .heightIn(min = 52.dp)
+            .background(p.accentBg, RoundedCornerShape(14.dp))
+            .border(1.dp, p.border, RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = { onGo(to) }, onLongClick = { prefs.clearRoute() })
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text("Resume: " + ResumeRoute.label(to, prefs.homeAddress, prefs.workAddress), color = p.accentText, fontSize = 18.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

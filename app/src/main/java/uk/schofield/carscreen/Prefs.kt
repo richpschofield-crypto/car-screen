@@ -106,6 +106,17 @@ class Prefs(context: Context) {
     fun changeColourMode(v: ColourMode) { colourMode = v; sp.edit().putString("colourMode", v.name).apply() }
     fun changeHome(v: String) { homeAddress = v; sp.edit().putString("homeAddress", v).apply() }
     fun changeWork(v: String) { workAddress = v; sp.edit().putString("workAddress", v).apply() }
+    /** Where the last route was going, and when it was last under way. Cleared on arrival. Kept on this tablet only. */
+    var routeTo by mutableStateOf(sp.getString("routeTo", null))
+        private set
+    var routeAt by mutableStateOf(sp.getLong("routeAt", 0L))
+        private set
+    fun saveRoute(to: String, at: Long = System.currentTimeMillis()) {
+        routeTo = to; routeAt = at
+        sp.edit().putString("routeTo", to).putLong("routeAt", at).apply()
+    }
+    fun clearRoute() { routeTo = null; sp.edit().remove("routeTo").remove("routeAt").apply() }
+
     fun setPlug(address: String?, name: String?) {
         plugAddress = address
         plugName = name

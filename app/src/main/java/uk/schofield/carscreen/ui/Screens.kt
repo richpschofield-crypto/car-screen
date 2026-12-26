@@ -501,7 +501,10 @@ private fun MapArea(
 ) {
     val limit = road.limitMph?.let { if (prefs.unit == SpeedUnit.MPH) it else Math.round(it * 1.609344 / 10).toInt() * 10 }
     MapPanel(nightMode = prefs.colourMode == ColourMode.NIGHT || prefs.look == Look.RACING, racing = prefs.look == Look.RACING, modifier = modifier) {
-        DestinationBar(prefs, onGo, Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), onCar = onTripFuel)
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DestinationBar(prefs, onGo, Modifier.fillMaxWidth(), onCar = onTripFuel)
+            ResumeButton(prefs, onGo)
+        }
         Column(
             Modifier.align(Alignment.BottomStart).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -658,8 +661,8 @@ fun SettingsScreen(
         val here = androidx.compose.ui.platform.LocalContext.current
         SettingRow(
             "Music controls",
-            (if (mediaAccess) "On: Car Screen can control Apple Music and Audible."
-            else "Off: allow notification access so Car Screen can control Apple Music and Audible. It doesn't read your notifications.") +
+            (if (mediaAccess) "On: Car Screen can control BBC Sounds and Audible."
+            else "Off: allow notification access so Car Screen can control BBC Sounds and Audible. It doesn't read your notifications.") +
                 (library?.let { "\nLibraries: $it" } ?: ""),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

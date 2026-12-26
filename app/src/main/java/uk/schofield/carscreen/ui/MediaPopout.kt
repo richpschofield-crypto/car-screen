@@ -220,7 +220,7 @@ private fun AppControls(service: MediaService, small: Boolean, onOpenApp: () -> 
         else ServiceIcon(service, side)
         Titles(
             info?.title ?: "Nothing playing",
-            notes[service] ?: info?.subtitle ?: if (info == null) "Press play to carry on where you left off" else "",
+            notes[service] ?: info?.subtitle ?: if (info != null) "" else if (service == MediaService.SOUNDS) "Press play to carry on, or open the full app to choose" else "Press play to carry on where you left off",
             small, Modifier.weight(1f),
         )
     }
@@ -229,15 +229,12 @@ private fun AppControls(service: MediaService, small: Boolean, onOpenApp: () -> 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (small) 14.dp else 28.dp, Alignment.CenterHorizontally),
     ) {
-        val book = service == MediaService.AUDIBLE
         val side = if (small) 56.dp else 72.dp
-        if (book) TextKey("−30", "Back 30 seconds", side) { Media.skip(service, forward = false) }
-        else RoundKey("Previous track", side, onClick = { Media.skip(service, forward = false) }) { skipMark(it, forward = false) }
+        TextKey("−30", "Back 30 seconds", side) { Media.skip(service, forward = false) }
         RoundKey(if (playing) "Pause" else "Play", if (small) 68.dp else 92.dp, lit = true, onClick = { Media.playPause(context, service) }) {
             if (playing) pauseMark(it) else triangle(it)
         }
-        if (book) TextKey("+30", "Forward 30 seconds", side) { Media.skip(service, forward = true) }
-        else RoundKey("Next track", side, onClick = { Media.skip(service, forward = true) }) { skipMark(it, forward = true) }
+        TextKey("+30", "Forward 30 seconds", side) { Media.skip(service, forward = true) }
     }
     WideKey("Open full app", Modifier.fillMaxWidth(), onClick = onOpenApp)
 }
@@ -302,12 +299,6 @@ private fun DrawScope.triangle(c: Color) {
 private fun DrawScope.pauseMark(c: Color) {
     drawRect(c, Offset(size.width * .14f, 0f), Size(size.width * .26f, size.height))
     drawRect(c, Offset(size.width * .6f, 0f), Size(size.width * .26f, size.height))
-}
-
-private fun DrawScope.skipMark(c: Color, forward: Boolean) {
-    fun x(f: Float) = size.width * if (forward) f else 1f - f
-    drawPath(Path().apply { moveTo(x(0f), 0f); lineTo(x(.75f), size.height / 2); lineTo(x(0f), size.height); close() }, c)
-    drawLine(c, Offset(x(.88f), 0f), Offset(x(.88f), size.height), strokeWidth = size.width * .18f)
 }
 
 private fun DrawScope.cross(c: Color) {

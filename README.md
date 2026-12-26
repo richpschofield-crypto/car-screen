@@ -16,7 +16,7 @@ Each push to `main` builds a new version automatically.
 
 Nothing personal is kept in this repository. Settings, reminder dates, trips, car scan results and your own car photos stay on the tablet.
 
-The "notification access" permission is only used to control Apple Music and Audible; notifications aren't read.
+The "notification access" permission is only used to control BBC Sounds and Audible; notifications aren't read.
 
 ## Credits
 

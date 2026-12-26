@@ -42,6 +42,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import uk.schofield.carscreen.drive.Drive
 import uk.schofield.carscreen.drive.RoadInfo
 import uk.schofield.carscreen.media.Media
@@ -128,6 +129,17 @@ class MainActivity : ComponentActivity() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
+        // Remember where the route is going until we get there, so Resume can pick it up after a stop or a restart.
+        lifecycleScope.launch {
+            GoogleNav.state.collectLatest { nav ->
+                when (uk.schofield.carscreen.nav.ResumeRoute.onStatus(nav.status)) {
+                    uk.schofield.carscreen.nav.ResumeRoute.Action.SAVE -> nav.destination?.let { to -> while (true) { prefs.saveRoute(to); delay(5 * 60_000L) } }
+                    uk.schofield.carscreen.nav.ResumeRoute.Action.CLEAR -> prefs.clearRoute()
+                    uk.schofield.carscreen.nav.ResumeRoute.Action.LEAVE -> {}
+                }
+            }
         }
 
         setContent { App() }
@@ -287,7 +299,7 @@ class MainActivity : ComponentActivity() {
                     nav = navState,
                     onEnd = { GoogleNav.stop(); navTarget = null },
                     onRetry = { navTarget?.let { startInAppNav(it) } },
-                    onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; launchNavigation(it) } },
+                    onGoogleMaps = { navTarget?.let { GoogleNav.stop(); navTarget = null; prefs.saveRoute(it); launchNavigation(it) } },
                     road = road,
                     onMedia = { mediaOpen = it },
                 ) }
@@ -297,6 +309,7 @@ class MainActivity : ComponentActivity() {
                     dash = dash,
                     nightMap = prefs.colourMode == ColourMode.NIGHT,
                     onGoHome = { navigateTo(prefs.homeAddress) },
+                    onResume = { navigateTo(it) },
                     onSetHome = { prefs.changeLayout(Layout.MAP_ONLY); page = Page.DRIVING },
                     onDock = { item ->
                         when (item) {
@@ -304,7 +317,7 @@ class MainActivity : ComponentActivity() {
                             DockItem.GAUGES -> { prefs.changeLayout(Layout.GAUGES_ONLY); page = Page.DRIVING }
                             DockItem.CAR -> page = Page.CAR_CHECK
                             DockItem.RADIO -> mediaOpen = MediaService.RADIO
-                            DockItem.MUSIC -> mediaOpen = MediaService.MUSIC
+                            DockItem.SOUNDS -> mediaOpen = MediaService.SOUNDS
                             DockItem.AUDIBLE -> mediaOpen = MediaService.AUDIBLE
                         }
                     },

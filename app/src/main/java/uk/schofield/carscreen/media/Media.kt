@@ -21,7 +21,7 @@ import uk.schofield.carscreen.radio.Radio
 
 /** The three things Car Screen can play. Radio is built in; the other two are controlled in their own apps. */
 enum class MediaService(val title: String, val tile: String, val icon: Int, val pkg: String?) {
-    MUSIC("Apple Music", "Music", R.drawable.icon_music, "com.apple.android.music"),
+    SOUNDS("BBC Sounds", "BBC Sounds", R.drawable.icon_sounds, "com.bbc.sounds"),
     RADIO("Radio", "Radio", R.drawable.icon_radio, null),
     AUDIBLE("Audible", "Audible", R.drawable.icon_audible, "com.audible.application"),
 }
@@ -148,7 +148,7 @@ object Media {
         _notes.value = if (text == null) _notes.value - s else _notes.value + (s to text)
     }
 
-    /** Pause Apple Music and Audible, apart from [except]. */
+    /** Pause BBC Sounds and Audible, apart from [except]. */
     fun pauseApps(except: MediaService? = null) {
         controllers.forEach { (s, c) -> if (s != except && isPlaying(c.playbackState)) c.transportControls.pause() }
     }
@@ -166,14 +166,10 @@ object Media {
         }
     }
 
-    /** Next or previous track; for Audible, 30 seconds forward or back. */
+    /** 30 seconds forward or back. Live radio may not allow it. */
     fun skip(s: MediaService, forward: Boolean) {
         val c = controllers[s] ?: return
         val controls = c.transportControls
-        if (s != MediaService.AUDIBLE) {
-            if (forward) controls.skipToNext() else controls.skipToPrevious()
-            return
-        }
         val state = c.playbackState ?: return
         val can = state.actions
         when {
@@ -189,7 +185,7 @@ object Media {
             }
             forward && can and PlaybackState.ACTION_FAST_FORWARD != 0L -> controls.fastForward()
             !forward && can and PlaybackState.ACTION_REWIND != 0L -> controls.rewind()
-            else -> note(s, "Audible isn't allowing 30-second skips from here.")
+            else -> note(s, "${s.title} isn't allowing 30-second skips for this.")
         }
     }
 
@@ -234,7 +230,7 @@ object Media {
 
     private fun openFirst(s: MediaService) = "${s.title} didn't start. Tap Open full app and press play there."
 
-    /** Ask each app whether it would share its library, so playlists and books could be listed here one day. */
+    /** Ask each app whether it would share its library, so stations, shows and books could be listed here one day. */
     fun checkLibraries(context: Context) {
         val ctx = context.applicationContext
         val results = linkedMapOf<MediaService, String>()

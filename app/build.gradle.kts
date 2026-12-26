@@ -45,6 +45,7 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions { unitTests { isIncludeAndroidResources = true } }
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -78,5 +79,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation(composeBom)
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    implementation(composeBom); implementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.32.2")
     testImplementation("org.json:json:20240303")
 }

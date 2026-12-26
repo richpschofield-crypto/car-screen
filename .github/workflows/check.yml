@@ -1,0 +1,21 @@
+name: Trip and fuel check
+on: { push: { branches: [trip-fuel-check] } }
+permissions: { contents: write }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.13" }
+      - run: |
+          set +e
+          mkdir -p shots
+          gradle :app:testReleaseUnitTest > shots/log.txt 2>&1; code=$?
+          grep -E '^e: |FAILED|went wrong|Exception' -A3 shots/log.txt | head -80
+          mv app/shots/* shots/ 2>/dev/null
+          git config user.name check; git config user.email check@example.com
+          git checkout --orphan trip-fuel-shots; git rm -rfq --cached .; git add -f shots; git commit -qm shots; git push -qf origin trip-fuel-shots
+          exit $code

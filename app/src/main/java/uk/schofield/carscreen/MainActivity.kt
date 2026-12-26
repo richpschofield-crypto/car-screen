@@ -79,7 +79,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS, TRIP_FUEL }
+private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS, TRIP_FUEL, PAST_TRIPS }
 
 class MainActivity : ComponentActivity() {
 
@@ -262,6 +262,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = permitted && page != mainPage) {
                 page = when (page) {
                     Page.SETTINGS, Page.CAR_CHECK, Page.DRIVING, Page.TRIP_FUEL -> mainPage
+                    Page.PAST_TRIPS -> Page.TRIP_FUEL
                     else -> Page.SETTINGS
                 }
             }
@@ -333,7 +334,9 @@ class MainActivity : ComponentActivity() {
                     onResetTrip = { TripLog.resetTrip() },
                     onAdd = { addingFill = true },
                     onOpenFill = { editingFill = it },
+                    onPastTrips = { page = Page.PAST_TRIPS },
                 )
+                Page.PAST_TRIPS -> uk.schofield.carscreen.ui.PastTripsScreen(trips.trips, prefs.unit == SpeedUnit.MPH, onBack = { page = Page.TRIP_FUEL })
                 Page.SETTINGS -> SettingsScreen(
                     prefs = prefs,
                     status = status,

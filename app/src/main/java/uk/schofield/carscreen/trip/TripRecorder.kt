@@ -21,6 +21,9 @@ data class TripState(
     val pending: PendingFill? = null,
 )
 
+/** One line of the Past trips page. [running] is the trip still going, or on a break that could yet carry on. */
+data class PastTrip(val trip: Trip, val litres: Double?, val cost: Double?, val running: Boolean = false)
+
 /** Everything the Trip and fuel page shows, worked out from a [TripState]. */
 data class TripView(
     val trip: Trip?,
@@ -37,6 +40,8 @@ data class TripView(
     /** Newest first, each with the economy of the tank that followed it. */
     val fills: List<Pair<Fill, Economy?>>,
     val pending: PendingFill?,
+    /** Newest first. */
+    val trips: List<PastTrip> = emptyList(),
 )
 
 /** Turns once-a-second readings into trips and totals. No Android in here, so the rules can be tested. */
@@ -81,7 +86,7 @@ class TripRecorder(var state: TripState = TripState()) {
         return (before == null) != (trip == null)
     }
 
-    /** A stop of over 15 minutes ends the trip; anything shorter (fuel, a drop-off) stays part of it. */
+    /** A break of over an hour ends the trip; anything shorter (fuel, a meal) stays part of it. */
     private fun endTripIfOver(now: Long) {
         val t = state.trip ?: return
         if (now - t.lastActive > TRIP_GAP_MS) finishTrip()
@@ -161,12 +166,38 @@ class TripRecorder(var state: TripState = TripState()) {
             rangeKm = usual?.let { u -> TripMaths.litresLeft(last, s.totals.odoKm, levelPct, u, tankL)?.div(u.lPerKm) },
             fills = s.fills.mapIndexed { i, f -> f to (if (i == s.fills.lastIndex) tank else TripMaths.between(s.fills, i, tankL)) }.reversed(),
             pending = s.pending,
+            trips = listOfNotNull(s.trip?.let { line(it, tank, true) }) + s.past.map { line(it, tank, false) },
         )
     }
 
-    private companion object {
-        const val TRIP_GAP_MS = 15 * 60_000L
-        const val OBD_GAP_MS = 10 * 60_000L
-        const val JUST_FILLED_MS = 2 * 3600_000L
+    private fun line(t: Trip, tank: Economy?, running: Boolean): PastTrip {
+        val l = litresFor(t, tank)
+        return PastTrip(t, l, l?.let { (t.price ?: price())?.times(it) }, running)
+    }
+
+    companion object {
+        private const val TRIP_GAP_MS = 60 * 60_000L
+        /** Trips used to end after this long. */
+        private const val OLD_GAP_MS = 15 * 60_000L
+
+        /**
+         * Joins up trips saved when a 15-minute stop ended them, so breaks of up to an hour count as one trip.
+         * Trips closer together than 15 minutes were split on purpose with Reset trip, and stay split.
+         */
+        fun joinBreaks(s: TripState): TripState {
+            val out = ArrayList<Trip>()
+            for (t in s.past.reversed() + listOfNotNull(s.trip)) {
+                val a = out.lastOrNull()
+                if (a != null && t.startAt - a.lastActive in OLD_GAP_MS..TRIP_GAP_MS) out[out.lastIndex] = Trip(
+                    a.startAt, t.lastActive, a.km + t.km, a.modelKm + t.modelKm, a.modelL + t.modelL,
+                    if (a.litres != null && t.litres != null) a.litres + t.litres else null, t.price,
+                ) else out.add(t)
+            }
+            val trip = if (s.trip != null) out.removeAt(out.lastIndex) else null
+            return s.copy(trip = trip, past = out.reversed())
+        }
+
+        private const val OBD_GAP_MS = 10 * 60_000L
+        private const val JUST_FILLED_MS = 2 * 3600_000L
     }
 }

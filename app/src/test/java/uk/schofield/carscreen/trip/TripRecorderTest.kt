@@ -82,10 +82,10 @@ class TripRecorderTest {
         var t = r.drive(0, 600, cruise)
         val start = r.state.trip!!.startAt
         val off = Reading(false)
-        t = r.drive(t, 10 * 60, off)
+        t = r.drive(t, 59 * 60, off)
         t = r.drive(t, 60, cruise)
         assertEquals(start, r.state.trip!!.startAt)
-        t = r.drive(t, 16 * 60, off)
+        t = r.drive(t, 61 * 60, off)
         assertNull(r.state.trip)
         assertEquals(1, r.state.past.size)
         assertFalse(r.view(null, tank).tripRunning)
@@ -96,9 +96,9 @@ class TripRecorderTest {
     @Test fun oldTripsKeepTheirPrice() {
         val r = checked()
         val t = r.drive(10 * min, 600, cruise)
-        r.drive(t, 16 * 60, Reading(false))
+        r.drive(t, 61 * 60, Reading(false))
         val cost = r.view(90.0, tank).tripCost!!
-        r.addFill(60 * min, 10.0, 1.80, false, 90.0, tank)
+        r.addFill(90 * min, 10.0, 1.80, false, 90.0, tank)
         assertEquals(cost, r.view(90.0, tank).tripCost!!, 0.0001)
     }
 
@@ -219,5 +219,28 @@ class TripRecorderTest {
         assertEquals(16.8, v.tankLitres!!, 0.01)
         assertEquals(16.8 * 1.60, v.tankCost!!, 0.01)
         assertEquals(300.0 / 16.8 * 39.2, v.rangeKm!!, 0.1)
+    }
+
+    @Test fun savedTripsWithShortBreaksAreJoined() {
+        fun trip(from: Long, to: Long, litres: Double? = 1.0) = Trip(from * min, to * min, 10.0, 9.0, 0.5, litres, 1.5)
+        // Oldest to newest: a 40-minute break, a 61-minute one, a 5-minute gap (Reset trip), a 20-minute break to now.
+        val s = TripState(trip = trip(261, 270, null).copy(price = null), past = listOf(trip(235, 241), trip(200, 230), trip(100, 139), trip(30, 60)))
+        val j = TripRecorder.joinBreaks(s)
+        assertEquals(listOf(200L to 230L, 30L to 139L), j.past.map { it.startAt / min to it.lastActive / min })
+        assertEquals(Trip(30 * min, 139 * min, 20.0, 18.0, 1.0, 2.0, 1.5), j.past[1])
+        assertEquals(235 * min, j.trip!!.startAt); assertEquals(20.0, j.trip!!.km, 0.0); assertNull(j.trip!!.litres)
+        assertEquals(TripState(), TripRecorder.joinBreaks(TripState()))
+    }
+
+    @Test fun pastTripsAreListedNewestFirst() {
+        val r = checked()
+        val t = r.drive(10 * min, 1800, cruise)
+        r.drive(t, 61 * 60, Reading(false))
+        r.drive(200 * min, 600, cruise)
+        val v = r.view(90.0, tank)
+        assertEquals(listOf(true, false), v.trips.map { it.running })
+        assertEquals(48.0, v.trips[1].trip.km, 0.01)
+        assertEquals(v.trips[1].litres!! * 1.5, v.trips[1].cost!!, 0.001)
+        assertEquals(v.tripCost!!, v.trips[0].cost!!, 0.001)
     }
 }

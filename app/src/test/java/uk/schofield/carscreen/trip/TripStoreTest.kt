@@ -15,4 +15,12 @@ class TripStoreTest {
         assertEquals(full, TripStore.read(TripStore.write(full)))
         assertEquals(TripState(), TripStore.read(TripStore.write(TripState())))
     }
+
+    @Test fun tripsFromOlderVersionsAreJoinedOnce() {
+        val s = TripState(past = listOf(Trip(1_800_000, 2_000_000, 5.0), Trip(1, 2, 3.0)))
+        val text = TripStore.write(s)
+        assertEquals(s, TripStore.read(text))
+        val old = org.json.JSONObject(text).apply { remove("joined") }.toString()
+        assertEquals(listOf(Trip(1, 2_000_000, 8.0)), TripStore.read(old).past)
+    }
 }

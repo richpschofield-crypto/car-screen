@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.schofield.carscreen.trip.Economy
 import uk.schofield.carscreen.trip.Fill
+import uk.schofield.carscreen.trip.PastTrip
 import uk.schofield.carscreen.trip.PendingFill
 import uk.schofield.carscreen.trip.TripMaths
 import uk.schofield.carscreen.trip.TripView
@@ -72,6 +73,7 @@ fun TripFuelScreen(
     onResetTrip: () -> Unit,
     onAdd: () -> Unit,
     onOpenFill: (Fill) -> Unit,
+    onPastTrips: () -> Unit = {},
 ) {
     val p = LocalPalette.current
     val unit = if (miles) "mi" else "km"
@@ -82,6 +84,7 @@ fun TripFuelScreen(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Trip and fuel", color = p.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            ActionButton("Past trips", onClick = onPastTrips)
             ActionButton("Back", primary = true, onClick = onBack)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
@@ -151,6 +154,62 @@ fun TripFuelScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private val tripDay = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
+
+/** Every trip the tablet has kept, newest first. */
+@Composable
+fun PastTripsScreen(trips: List<PastTrip>, miles: Boolean, onBack: () -> Unit) {
+    val p = LocalPalette.current
+    val widths = listOf(1.4f, 1.7f, 1f, 1f, 1f)
+    Column(Modifier.fillMaxSize().background(p.bg)) {
+        Row(
+            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Past trips", color = p.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            ActionButton("Back", primary = true, onClick = onBack)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+        Column(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Breaks of up to an hour count as one trip. The mpg and cost are estimates.", color = p.muted, fontSize = 14.sp)
+            Panel(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                    TripRow(listOf("Date", "Time", if (miles) "Miles" else "km", "mpg", "Cost"), widths, head = true)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+                    if (trips.isEmpty()) Text("No trips yet. They're added by themselves when you drive.", color = p.muted, fontSize = 17.sp, modifier = Modifier.padding(vertical = 14.dp))
+                    else LazyColumn(Modifier.weight(1f)) {
+                        items(trips) { (t, l, cost, running) ->
+                            val from = clockTime.format(local(t.startAt))
+                            TripRow(
+                                listOf(
+                                    tripDay.format(local(t.startAt)),
+                                    if (running) "$from, this trip" else "$from to ${clockTime.format(local(t.lastActive))}",
+                                    f1(if (miles) t.km / TripMaths.KM_PER_MILE else t.km),
+                                    if (l != null && t.km > 2 && l > 0.05) f1(TripMaths.mpg(t.km, l)) else "–",
+                                    cost?.let(::pounds) ?: "–",
+                                ), widths,
+                            )
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripRow(cells: List<String>, widths: List<Float>, head: Boolean = false) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().heightIn(min = if (head) 32.dp else 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        cells.forEachIndexed { i, s ->
+            Text(s, color = if (head) p.muted else p.text, fontSize = if (head) 15.sp else 19.sp, maxLines = 1,
+                fontWeight = if (head) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = if (i < 2) TextAlign.Start else TextAlign.End, modifier = Modifier.weight(widths[i]))
         }
     }
 }

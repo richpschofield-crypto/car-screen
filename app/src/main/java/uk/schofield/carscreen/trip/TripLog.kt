@@ -92,6 +92,7 @@ internal object TripStore {
 
     fun write(s: TripState): String = JSONObject().apply {
         put("odo", s.totals.odoKm as Any?); put("counter", s.totals.counterKm as Any?)
+        put("joined", true) // trips with breaks of up to an hour are already one
         put("mKm", s.totals.modelKm); put("mL", s.totals.modelL)
         put("fills", JSONArray(s.fills.map(::fill)))
         put("past", JSONArray(s.past.map(::trip)))
@@ -104,7 +105,7 @@ internal object TripStore {
 
     fun read(text: String): TripState {
         val o = JSONObject(text)
-        return TripState(
+        val s = TripState(
             Totals(o.dbl("odo"), o.dbl("counter"), o.getDouble("mKm"), o.getDouble("mL")),
             o.getJSONArray("fills").map(::fill),
             o.optJSONObject("trip")?.let(::trip),
@@ -113,5 +114,6 @@ internal object TripStore {
                 PendingFill(p.getLong("at"), p.getDouble("before"), p.getDouble("after"), p.dbl("odo"), p.getDouble("mKm"), p.getDouble("mL"), p.getBoolean("later"))
             },
         )
+        return if (o.has("joined")) s else TripRecorder.joinBreaks(s)
     }
 }

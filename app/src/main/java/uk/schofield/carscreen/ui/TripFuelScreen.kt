@@ -121,7 +121,7 @@ fun TripFuelScreen(
                         }
                         Text(
                             v.tankEconomy?.let { e -> "About ${f1(e.litres)} litres used, ${pence((v.price ?: 0.0) * e.litres / dist(e.km))} a ${if (miles) "mile" else "km"}. From the fuel gauge, so not exact." }
-                                ?: if (v.fills.isEmpty()) "Add your last fill-up to start this off." else "The average shows once you've used about 5 litres.",
+                                ?: if (v.fills.isEmpty()) "Add your last fill-up to start this off." else "The average and cost show once you've used about 5 litres.",
                             color = p.muted, fontSize = 14.sp,
                         )
                     }

@@ -156,8 +156,9 @@ class TripRecorder(var state: TripState = TripState()) {
             lastFiveMpg = if (five.isEmpty()) null else TripMaths.mpg(five.sumOf { it.first }, five.sumOf { it.second }),
             price = price(),
             tankKm = since?.first, tankLitres = since?.second, tankEconomy = tank,
-            tankCost = since?.let { (_, l) -> last?.price?.times(l) },
-            rangeKm = if (levelPct != null && usual != null) levelPct / 100 * tankL / usual.lPerKm else null,
+            // Like the average, this waits until the gauge has moved enough to mean something.
+            tankCost = tank?.let { last?.price?.times(it.litres) },
+            rangeKm = usual?.let { u -> TripMaths.litresLeft(last, s.totals.odoKm, levelPct, u, tankL)?.div(u.lPerKm) },
             fills = s.fills.mapIndexed { i, f -> f to (if (i == s.fills.lastIndex) tank else TripMaths.between(s.fills, i, tankL)) }.reversed(),
             pending = s.pending,
         )

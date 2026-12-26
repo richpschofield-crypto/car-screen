@@ -197,4 +197,27 @@ class TripRecorderTest {
         val thrifty = r.view(gaugeThen, tank)
         assertTrue(thrifty.tripLitres!! < thirsty.tripLitres!! * 0.7)
     }
+
+    /** Soon after a brim fill the gauge has barely moved, which made the cost too low and the range too high. */
+    private fun justFilled(kmSince: Double) = TripRecorder(TripState(
+        totals = Totals(1878.0 + kmSince, 1878.0 + kmSince),
+        fills = listOf(Fill(1, 50.0, 1.50, true, 100.0, 1000.0), Fill(2, 53.0, 1.60, true, 100.0, 1878.0)),
+    ))
+
+    @Test fun aGaugeStuckAtFullIsNotBelieved() {
+        for (gauge in listOf(94.4, 100.0)) {
+            val v = justFilled(74.0).view(gauge, tank)
+            assertNull(v.tankCost); assertNull(v.tankEconomy)
+            assertEquals(46.0, v.tankKm!! / TripMaths.KM_PER_MILE, 0.1)
+            assertEquals(46.8, v.fills[1].second!!.mpg, 0.1)
+            assertEquals(530.5, v.rangeKm!! / TripMaths.KM_PER_MILE, 1.0)
+        }
+    }
+
+    @Test fun theGaugeTakesOverOnceItHasMoved() {
+        val v = justFilled(300.0).view(70.0, tank)
+        assertEquals(16.8, v.tankLitres!!, 0.01)
+        assertEquals(16.8 * 1.60, v.tankCost!!, 0.01)
+        assertEquals(300.0 / 16.8 * 39.2, v.rangeKm!!, 0.1)
+    }
 }

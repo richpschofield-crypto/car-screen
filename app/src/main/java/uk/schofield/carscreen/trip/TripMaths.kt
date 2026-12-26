@@ -79,6 +79,17 @@ object TripMaths {
     fun tankEconomy(last: Fill?, odoKm: Double?, levelPct: Double?, tankL: Double): Economy? =
         sinceFill(last, odoKm, levelPct, tankL)?.let { (km, l) -> if (km < MIN_TANK_KM || l < MIN_TANK_L) null else Economy(km, l, false) }
 
+    /**
+     * Fuel left in litres. After a fill-up the car's gauge sits at full for a while, so until it has dropped by
+     * about 5 litres this goes by the miles driven and the [usual] economy. After that it's the gauge.
+     */
+    fun litresLeft(last: Fill?, odoKm: Double?, levelPct: Double?, usual: Economy?, tankL: Double): Double? {
+        val byGauge = (levelPct ?: return null) / 100.0 * tankL
+        val (km, used) = sinceFill(last, odoKm, levelPct, tankL) ?: return byGauge
+        if (used >= MIN_TANK_L || usual == null) return byGauge
+        return ((last?.levelPct ?: return byGauge) / 100.0 * tankL - km * usual.lPerKm).coerceAtLeast(0.0)
+    }
+
     /** The latest finished tank we can work out. */
     fun lastFullTank(fills: List<Fill>, tankL: Double): Economy? =
         (fills.size - 2 downTo 0).firstNotNullOfOrNull { between(fills, it, tankL) }

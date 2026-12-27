@@ -47,6 +47,12 @@ class FuelSmoother(start: Double?) {
         return null
     }
 
+    /** The middle of the latest readings, or null without enough of them to trust. */
+    fun steady(): Double? = if (recent.size < FIRST) null else recent.sorted()[recent.size / 2]
+
+    /** Go straight to [to], when we've been told the tank is full rather than having to spot it. */
+    fun jumpTo(to: Double) { level = to; risenFor = 0 }
+
     /** The car has been disconnected: old readings no longer say anything about the level now. */
     fun pause() {
         recent.clear(); stillFor = 0; risenFor = 0

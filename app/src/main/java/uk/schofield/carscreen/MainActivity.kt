@@ -232,9 +232,22 @@ class MainActivity : ComponentActivity() {
 
         // Once a second, steady the fuel reading so hills and bends don't swing the gauge.
         var fuelLevel by remember { mutableStateOf<Double?>(null) }
+        val smoother = remember { FuelSmoother(prefs.fuelLastRaw.takeIf { it >= 0f }?.toDouble()) }
+        // The tank has just been filled to the brim: put the gauge right now, and check its calibration.
+        // Returns a line saying what happened.
+        val brimmed = { litres: Double ->
+            val steady = smoother.steady()
+            val note = Fuel.brimmed(litres.toFloat(), steady, prefs)
+            // With the engine off there's no reading, and just after a fill-up it can still be rising. The tank is full either way.
+            val full = prefs.fuelFullRaw.toDouble()
+            val level = steady?.takeIf { it >= full - 3 } ?: full
+            smoother.jumpTo(level); fuelLevel = level; prefs.fuelLastRaw = level.toFloat()
+            if (steady == null) prefs.fuelBeforeFillRaw = -1f
+            note
+        }
         LaunchedEffect(Unit) {
-            val smoother = FuelSmoother(prefs.fuelLastRaw.takeIf { it >= 0f }?.toDouble())
             var ticks = 0
+            var jumpedAt = 0L
             while (true) {
                 val raw = obd.live.value.fuelPct
                 if (obd.status.value == PlugStatus.CONNECTED && raw != null) {
@@ -242,7 +255,10 @@ class MainActivity : ComponentActivity() {
                     val beforeFill = smoother.sample(raw, moving = kmh > 1.0)
                     fuelLevel = smoother.level
                     if (beforeFill != null) {
-                        prefs.fuelBeforeFillRaw = beforeFill.toFloat()
+                        // The gauge can rise in more than one step: the level before the first is the one that counts.
+                        val t = android.os.SystemClock.elapsedRealtime()
+                        if (jumpedAt == 0L || t - jumpedAt > 30 * 60_000L || prefs.fuelBeforeFillRaw < 0f) prefs.fuelBeforeFillRaw = beforeFill.toFloat()
+                        jumpedAt = t
                         val was = Fuel.calibrated(beforeFill, prefs)
                         val now = Fuel.calibrated(smoother.level, prefs)
                         if (was != null && now != null) TripLog.fillSpotted(was, now)
@@ -355,6 +371,7 @@ class MainActivity : ComponentActivity() {
                     status = status,
                     fuelSupported = obd.fuelSupported(),
                     fuelRaw = if (status == PlugStatus.CONNECTED) fuelLevel else null,
+                    onBrimmed = { brimmed(it) },
                     version = versionName(),
                     onBack = { page = mainPage },
                     onFindPlug = { obd.findPlugs(); page = Page.PLUG_PICKER },
@@ -426,7 +443,12 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.runtime.key(trips.pending?.at) {
                     FillUpDialog(
                         pending = trips.pending, tankLitres = tank,
-                        onSave = { l, p, b, at, km -> TripLog.addFill(l, p, b, at, km); addingFill = false },
+                        onSave = { l, p, b, at, km ->
+                            // Logged a good while after filling, the car's reading is no longer that of a full tank.
+                            if (b && at == null && TripLog.justFilled())
+                                android.widget.Toast.makeText(this@MainActivity, brimmed(l), android.widget.Toast.LENGTH_LONG).show()
+                            TripLog.addFill(l, p, b, at, km); addingFill = false
+                        },
                         onLater = { if (trips.pending != null) TripLog.later(); addingFill = false },
                         onNoFill = { TripLog.noFill(); addingFill = false },
                     )

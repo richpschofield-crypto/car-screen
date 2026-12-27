@@ -63,9 +63,9 @@ class Prefs(context: Context) {
      * reports about 76%, and nearly empty about 10%. These are the car's readings that mean
      * empty and full; the gauges show the level stretched between them.
      */
-    var fuelEmptyRaw by mutableStateOf(sp.getFloat("fuelEmptyRaw", 9.7f))
+    var fuelEmptyRaw by mutableStateOf(sp.getFloat("fuelEmptyRaw", Fuel.START_EMPTY))
         private set
-    var fuelFullRaw by mutableStateOf(sp.getFloat("fuelFullRaw", 76.1f))
+    var fuelFullRaw by mutableStateOf(sp.getFloat("fuelFullRaw", Fuel.START_FULL))
         private set
     var tankLitres by mutableStateOf(sp.getFloat("tankLitres", 56f))
         private set
@@ -75,6 +75,10 @@ class Prefs(context: Context) {
     fun changeFuelCalibration(empty: Float, full: Float, fills: Int) {
         fuelEmptyRaw = empty; fuelFullRaw = full; fuelFills = fills
         sp.edit().putFloat("fuelEmptyRaw", empty).putFloat("fuelFullRaw", full).putInt("fuelFills", fills).apply()
+    }
+    init {
+        // Older versions could save a wrong calibration from a bad reading. Put that right by itself.
+        if (!Fuel.sensible(Fuel.Scale(fuelEmptyRaw, fuelFullRaw))) Fuel.reset(this)
     }
     /** The car's last fuel reading, and the reading just before the last fill-up (-1 if not known). */
     var fuelLastRaw: Float

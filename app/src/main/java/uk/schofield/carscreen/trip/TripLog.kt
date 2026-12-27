@@ -65,6 +65,8 @@ object TripLog {
     private fun change(what: TripRecorder.() -> Unit) { recorder.what(); save(); refresh() }
 
     fun fillSpotted(beforePct: Double, afterPct: Double) = change { fillSpotted(System.currentTimeMillis(), beforePct, afterPct) }
+    /** Whether the fill-up being logged was within the last few miles. One the gauge didn't spot counts as now. */
+    fun justFilled(): Boolean = recorder.justFilled()
     fun later() = change { later() }
     fun noFill() = change { noFill() }
     fun resetTrip() = change { finishTrip() }

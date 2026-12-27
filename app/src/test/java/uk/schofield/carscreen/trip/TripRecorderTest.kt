@@ -243,4 +243,29 @@ class TripRecorderTest {
         assertEquals(v.trips[1].litres!! * 1.5, v.trips[1].cost!!, 0.001)
         assertEquals(v.tripCost!!, v.trips[0].cost!!, 0.001)
     }
+
+    @Test fun gaugeRisingInTwoStepsIsOneFillUp() {
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.fillSpotted(1 * min, 5.0, 70.0)
+        r.fillSpotted(5 * min, 70.0, 99.0)
+        assertEquals(5.0, r.state.pending!!.beforePct, 0.0)
+        assertEquals(99.0, r.state.pending!!.afterPct, 0.0)
+        assertTrue(r.justFilled())
+        r.tick(6 * min, 1.0, idle.copy(counterKm = 1050.0))
+        assertFalse(r.justFilled())
+    }
+
+    @Test fun sinceFillUpIsRightWithTheUsualCalibration() {
+        // 27 Dec 2026: 67 miles after 53 litres at 175.9p, with the car reading 68%.
+        val r = TripRecorder()
+        r.tick(0, 1.0, idle)
+        r.addFill(1, 53.0, 1.759, true, 100.0, tank)
+        r.tick(100 * min, 1.0, idle.copy(counterKm = 1000.0 + 67 * TripMaths.KM_PER_MILE))
+        val v = r.view((68.0 - 9.7) / (76.1 - 9.7) * 100, tank)
+        assertEquals(6.8, v.tankLitres!!, 0.1)
+        assertEquals(44.6, v.tankEconomy!!.mpg, 0.5)
+        assertEquals(12.0, v.tankCost!!, 0.2)
+        assertEquals(480.0, v.rangeKm!! / TripMaths.KM_PER_MILE, 10.0)
+    }
 }

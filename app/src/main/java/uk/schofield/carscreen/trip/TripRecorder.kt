@@ -102,8 +102,18 @@ class TripRecorder(var state: TripState = TripState()) {
     /** The gauge spotted fuel going in. Ignored when a fill-up has just been typed in by hand. */
     fun fillSpotted(now: Long, beforePct: Double, afterPct: Double) {
         if (state.fills.any { now - it.at in 0..JUST_FILLED_MS }) return
+        // The gauge can rise in more than one step. A second rise soon after belongs to the same fill-up.
+        state.pending?.takeIf { now - it.at in 0..SAME_FILL_MS }?.let {
+            state = state.copy(pending = it.copy(afterPct = afterPct)); return
+        }
         val t = state.totals
         state = state.copy(pending = PendingFill(now, beforePct, afterPct, t.odoKm, t.modelKm, t.modelL))
+    }
+
+    /** False once the car has done more than a few miles since the gauge spotted the fill-up. */
+    fun justFilled(): Boolean {
+        val then = (state.pending ?: return true).odoKm ?: return true
+        return (state.totals.odoKm ?: return true) - then <= 10.0
     }
 
     fun later() { state = state.copy(pending = state.pending?.copy(later = true)) }
@@ -198,6 +208,7 @@ class TripRecorder(var state: TripState = TripState()) {
         }
 
         private const val OBD_GAP_MS = 10 * 60_000L
+        private const val SAME_FILL_MS = 30 * 60_000L
         private const val JUST_FILLED_MS = 2 * 3600_000L
     }
 }

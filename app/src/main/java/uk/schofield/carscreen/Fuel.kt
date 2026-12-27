@@ -19,36 +19,50 @@ object Fuel {
 
     fun litresLeft(pct: Double?, prefs: Prefs): Int? = pct?.let { (it / 100.0 * prefs.tankLitres).roundToInt() }
 
+    /** The Astra's own empty and full readings. Another car would need its own two numbers here. */
+    const val START_EMPTY = 9.7f
+    const val START_FULL = 76.1f
+    /** How far a fill-up may move those before the answer is put down to a bad reading. */
+    private const val EMPTY_LEEWAY = 5f
+    private const val FULL_LEEWAY = 3f
+
+    data class Scale(val empty: Float, val full: Float)
+
+    fun sensible(s: Scale) =
+        s.empty in START_EMPTY - EMPTY_LEEWAY..START_EMPTY + EMPTY_LEEWAY && s.full in START_FULL - FULL_LEEWAY..START_FULL + FULL_LEEWAY
+
     /**
-     * "Brimmed it" with [litres] put in. The car's reading now becomes full, and the reading
-     * from before the fill-up tells us where empty is. Later fills are averaged in so one
-     * odd fill can't throw the gauge out.
+     * What one brim fill says the car's empty and full readings are. [full] is the reading with the tank
+     * full; [before] is the one from before [litres] went in, or below 0 if not known. Null if the answer
+     * makes no sense, which means one of the readings was wrong.
+     */
+    fun learn(full: Float, before: Float, litres: Float, tankLitres: Float, oldEmpty: Float): Scale? {
+        // Fraction of the tank that was in it before the fill. A small top-up can't say much about empty.
+        val left = (tankLitres - litres) / tankLitres
+        val empty = if (before < 0f || left !in 0f..0.5f) oldEmpty else (before - full * left) / (1f - left)
+        return Scale(empty, full).takeIf(::sensible)
+    }
+
+    /**
+     * Filled to the brim with [litres] put in, and [full] the car's steady reading now. Works out the
+     * calibration from it; later fills are averaged in so one odd fill can't throw the gauge out.
      * Returns a short line saying what changed, or why nothing did.
      */
-    fun brimmed(litres: Float, prefs: Prefs): String {
-        val full = prefs.fuelLastRaw
-        if (full < 0f) return "No fuel reading from the car yet. Start the engine and try again."
-        if (litres <= 0f || litres > prefs.tankLitres) return "That's more than the ${prefs.tankLitres.roundToInt()}-litre tank holds. Check the litres."
-
-        var empty = prefs.fuelEmptyRaw
-        val before = prefs.fuelBeforeFillRaw
-        if (before in 0f..(full - 5f)) {
-            // Fraction of the tank that was in it before the fill.
-            val leftFrac = (prefs.tankLitres - litres) / prefs.tankLitres
-            empty = if (leftFrac < 0.999f) (before - full * leftFrac) / (1f - leftFrac) else empty
-        }
-        empty = empty.coerceIn(0f, full - 20f)
-
-        val fills = prefs.fuelFills
-        val newFull = if (fills == 0) full else (prefs.fuelFullRaw * fills + full) / (fills + 1)
-        val newEmpty = if (fills == 0 || before < 0f) empty else (prefs.fuelEmptyRaw * fills + empty) / (fills + 1)
-        prefs.changeFuelCalibration(newEmpty, newFull, fills + 1)
+    fun brimmed(litres: Float, full: Double?, prefs: Prefs): String {
+        if (full == null) return "No fuel reading from the car yet. Start the engine, wait a few seconds and try again."
+        if (litres <= 0f || litres > prefs.tankLitres * 1.1f) return "That's more than the ${prefs.tankLitres.roundToInt()}-litre tank holds. Check the litres."
+        val now = learn(full.toFloat(), prefs.fuelBeforeFillRaw, litres.coerceAtMost(prefs.tankLitres), prefs.tankLitres, prefs.fuelEmptyRaw)
         prefs.fuelBeforeFillRaw = -1f
-        return "Saved: the car's ${fmt(newFull)}% now shows as full and ${fmt(newEmpty)}% as empty."
+        if (now == null) return "Fuel gauge settings left alone: the car's readings around that fill-up don't fit a full tank."
+        val n = prefs.fuelFills
+        val empty = if (n == 0) now.empty else (prefs.fuelEmptyRaw * n + now.empty) / (n + 1)
+        val newFull = if (n == 0) now.full else (prefs.fuelFullRaw * n + now.full) / (n + 1)
+        prefs.changeFuelCalibration(empty, newFull, n + 1)
+        return "Saved: the car's ${fmt(newFull)}% now shows as full and ${fmt(empty)}% as empty."
     }
 
     fun reset(prefs: Prefs) {
-        prefs.changeFuelCalibration(9.7f, 76.1f, 0)
+        prefs.changeFuelCalibration(START_EMPTY, START_FULL, 0)
     }
 
     fun fmt(v: Float) = String.format(java.util.Locale.UK, "%.1f", v)

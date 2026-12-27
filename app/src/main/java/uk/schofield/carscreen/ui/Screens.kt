@@ -524,6 +524,7 @@ fun SettingsScreen(
     status: PlugStatus,
     fuelSupported: Boolean,
     fuelRaw: Double? = null,
+    onBrimmed: (Double) -> String = { "" },
     version: String,
     onBack: () -> Unit,
     onFindPlug: () -> Unit,
@@ -623,7 +624,7 @@ fun SettingsScreen(
                 (fuelNote?.let { "$it\n" } ?: "") +
                     "The car's ${uk.schofield.carscreen.Fuel.fmt(prefs.fuelEmptyRaw)}% counts as empty and ${uk.schofield.carscreen.Fuel.fmt(prefs.fuelFullRaw)}% as full (${prefs.tankLitres.toInt()}-litre tank). " +
                     (if (fuelRaw != null && shown != null) "Now: car says ${Math.round(fuelRaw)}%, shown as ${Math.round(shown)}% (about ${uk.schofield.carscreen.Fuel.litresLeft(shown, prefs)} litres). " else "") +
-                    "Each time you fill to the brim, tap Brimmed it with the engine running.",
+                    "Saving a full tank in Fuelled up does this for you. Only use Brimmed it if you aren't logging the fill-up.",
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton("Brimmed it", primary = true, enabled = status == PlugStatus.CONNECTED) { brimDialog = true }
@@ -632,7 +633,7 @@ fun SettingsScreen(
             }
             if (brimDialog) {
                 BrimDialog(
-                    onSave = { litres -> fuelNote = uk.schofield.carscreen.Fuel.brimmed(litres, prefs); brimDialog = false },
+                    onSave = { litres -> fuelNote = onBrimmed(litres.toDouble()); brimDialog = false },
                     onCancel = { brimDialog = false },
                 )
             }

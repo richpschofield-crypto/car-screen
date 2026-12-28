@@ -88,6 +88,11 @@ class Prefs(context: Context) {
         get() = sp.getFloat("fuelBeforeFillRaw", -1f)
         set(v) { sp.edit().putFloat("fuelBeforeFillRaw", v).apply() }
 
+    /** The fault codes on the last engine light warning that was read and closed. */
+    var lightSeen by mutableStateOf(sp.getString("lightSeen", null))
+        private set
+    fun sawLight(codes: String?) { lightSeen = codes; sp.edit().putString("lightSeen", codes).apply() }
+
     /** When the road tax is due (yyyy-mm-dd), and the day the reminder was last put off. */
     var taxDue by mutableStateOf(sp.getString("taxDue", null))
         private set

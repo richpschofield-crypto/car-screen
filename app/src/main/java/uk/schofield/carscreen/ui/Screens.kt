@@ -55,7 +55,9 @@ import uk.schofield.carscreen.nav.TripStrip
 import uk.schofield.carscreen.nav.TurnFeed
 import uk.schofield.carscreen.nav.TurnStrip
 import uk.schofield.carscreen.obd.CarScan
+import uk.schofield.carscreen.obd.EngineLight
 import uk.schofield.carscreen.obd.FoundDevice
+import uk.schofield.carscreen.obd.GearState
 import uk.schofield.carscreen.obd.PlugStatus
 
 /** What the driving screen needs to show. */
@@ -70,12 +72,15 @@ data class DashState(
     val outsideC: Double? = null,
     val volts: Double? = null,
     val boostBar: Double? = null,
+    val gear: GearState = GearState(),
+    val light: EngineLight? = null,
 )
 
 /** Short warnings worked out from the car's readings. Empty when all is well. */
 fun carAlerts(dash: DashState): List<String> {
     if (dash.status != PlugStatus.CONNECTED) return emptyList()
     val out = mutableListOf<String>()
+    dash.light?.let { l -> out += "Engine light" + (l.codes.firstOrNull()?.let { " · $it" } ?: " on") }
     val running = (dash.rpm ?: 0.0) > 500
     dash.volts?.let { v ->
         if (running && v < 12.6) out += "Battery not charging · %.1f V".format(v)
@@ -93,7 +98,7 @@ fun CarAlertStrip(dash: DashState, modifier: Modifier = Modifier) {
     if (alerts.isEmpty()) return
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         alerts.forEach { a ->
-            val serious = a.startsWith("Battery") || a.startsWith("Charging")
+            val serious = a.startsWith("Battery") || a.startsWith("Charging") || a.startsWith("Engine light")
             Box(
                 Modifier
                     .background(if (serious) Color(0xFFE5332A) else Color(0xFFFFB020), RoundedCornerShape(999.dp))
@@ -244,6 +249,7 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
             Text(dash.time, color = p.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
             StatusLight(dash.status)
             Spacer(Modifier.weight(1f))
+            GearBadge(dash.gear, small = true)
             ActionButton("Settings", onClick = onSettings)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(p.border))
@@ -256,7 +262,7 @@ private fun CompactDrivingScreen(prefs: Prefs, dash: DashState, road: RoadState,
                 SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1.2f))
                 RevDial(dash.rpm, Modifier.weight(1f))
             } else {
-                DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth(), boostBar = dash.boostBar)
+                DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth(), boostBar = dash.boostBar, gear = dash.gear)
             }
             Row(
                 Modifier.fillMaxWidth(),
@@ -338,7 +344,13 @@ fun NavigatingScreen(
                     TurnStrip(it, miles = prefs.unit == SpeedUnit.MPH, modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
                 }
                 // With the dials hidden, a small speed readout under Google's compass.
-                if (prefs.navFullMap) SpeedBadge(speedShown, unitLabel, Modifier.align(Alignment.TopEnd).padding(top = 88.dp, end = 12.dp))
+                if (prefs.navFullMap) Row(
+                    Modifier.align(Alignment.TopEnd).padding(top = 88.dp, end = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GearBadge(dash.gear, small = true)
+                    SpeedBadge(speedShown, unitLabel)
+                }
                 MediaTileColumn(onMedia, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, top = if (prefs.navFullMap) 140.dp else 0.dp))
                 if (nav.status == NavStatus.FAILED) {
                     Column(
@@ -358,8 +370,8 @@ fun NavigatingScreen(
                     }
                 }
             }
-            if (!prefs.navFullMap) Column(
-                Modifier.weight(1f).fillMaxHeight(),
+            if (!prefs.navFullMap) Box(Modifier.weight(1f).fillMaxHeight()) { Column(
+                Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -367,8 +379,10 @@ fun NavigatingScreen(
                     SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1.1f))
                     RevDial(dash.rpm, Modifier.weight(1f))
                 } else {
-                    DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth(), boostBar = dash.boostBar)
+                    DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.weight(1f).fillMaxWidth(), boostBar = dash.boostBar, gear = dash.gear)
                 }
+            }
+                GearBadge(dash.gear, Modifier.align(Alignment.TopEnd), small = true)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -422,22 +436,28 @@ private fun FullDrivingScreen(
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
             when (prefs.layout) {
                 Layout.MAP_ONLY -> MapArea(prefs, road, onGo, onTripFuel, Modifier.fillMaxSize()) {
-                    SpeedPill(speedShown, unitLabel, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                    Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GearBadge(dash.gear, small = true)
+                        SpeedPill(speedShown, unitLabel)
+                    }
                 }
                 Layout.MAP_GAUGES -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     MapArea(prefs, road, onGo, onTripFuel, Modifier.weight(1.25f).fillMaxHeight())
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
-                            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RevDial(dash.rpm, Modifier.weight(1f))
-                                SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RevDial(dash.rpm, Modifier.weight(1f))
+                                    SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
+                                }
+                                GearBadge(dash.gear, Modifier.align(Alignment.TopCenter))
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 FuelBar(dash.fuelPct, Modifier.weight(1f).clickable { onTripFuel() })
                                 BoostBar(dash.boostBar, Modifier.weight(1f))
                             }
                         } else {
-                            DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize(), boostBar = dash.boostBar)
+                            DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize(), boostBar = dash.boostBar, gear = dash.gear)
                         }
                     }
                 }
@@ -445,14 +465,15 @@ private fun FullDrivingScreen(
                     if (prefs.gaugeStyle == GaugeStyle.CLASSIC) {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                             RevDial(dash.rpm, Modifier.weight(1f))
-                            Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Column(Modifier.width(220.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                GearBadge(dash.gear)
                                 FuelBar(dash.fuelPct, Modifier.fillMaxWidth().clickable { onTripFuel() })
                                 BoostBar(dash.boostBar, Modifier.fillMaxWidth())
                             }
                             SpeedDial(speedShown, prefs.unit, unitLabel, Modifier.weight(1f))
                         }
                     } else {
-                        DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize(), boostBar = dash.boostBar)
+                        DigitalGauges(speedShown, unitLabel, dash.rpm, dash.fuelPct, Modifier.fillMaxSize(), boostBar = dash.boostBar, gear = dash.gear)
                     }
                 }
             }
@@ -536,6 +557,7 @@ fun SettingsScreen(
     onMediaAccess: () -> Unit = {},
     onCameraAlerts: () -> Unit = {},
     onTripFuel: () -> Unit = {},
+    onBodyTest: () -> Unit = {},
     customCarPhotos: Boolean = false,
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
@@ -643,6 +665,9 @@ fun SettingsScreen(
         }
         SettingRow("Car scan", "Lists every reading your car reports. Run it parked with the engine running.") {
             ActionButton("Open car scan", enabled = status == PlugStatus.CONNECTED, onClick = onCarScan)
+        }
+        SettingRow("Tyre and body test", "Asks the car for the tyre pressures, and looks for doors, lights and the handbrake. Parked only. It only reads.") {
+            ActionButton("Open test", enabled = status == PlugStatus.CONNECTED, onClick = onBodyTest)
         }
         SettingRow("Tablet home screen", "Car Screen is set up to be the home screen. Change it here if you need the normal one.") {
             ActionButton("Home screen settings", onClick = onHomeSettings)

@@ -1,5 +1,6 @@
 package uk.schofield.carscreen.nav
 
+import androidx.compose.foundation.background
 import android.content.Context
 import android.os.Bundle
 import androidx.compose.foundation.border
@@ -64,6 +65,7 @@ private class NavHolder(context: Context, racing: Boolean) {
 /** Google's turn-by-turn map, with turn banners in Car Screen's orange and black. */
 @Composable
 fun NavPanel(modifier: Modifier = Modifier, ownDirections: Boolean = false, ownTrip: Boolean = false) {
+    if (true) { androidx.compose.foundation.layout.Box(modifier.background(androidx.compose.ui.graphics.Color(0xFF8A9A8A))); return }
     val p = LocalPalette.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle

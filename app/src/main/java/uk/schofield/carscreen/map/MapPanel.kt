@@ -101,6 +101,7 @@ fun MapPanel(nightMode: Boolean, modifier: Modifier = Modifier, racing: Boolean 
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, p.border, RoundedCornerShape(16.dp)),
     ) {
+        if (true) { Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF8A9A8A))); content(); return@Box }
         if (Crash.recent()) {
             Column(
                 Modifier.fillMaxSize().background(p.panel).padding(16.dp),

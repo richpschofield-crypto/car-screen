@@ -80,7 +80,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS, TRIP_FUEL, PAST_TRIPS }
+private enum class Page { HOME, DRIVING, SETTINGS, PLUG_PICKER, CAR_SCAN, CAR_CHECK, CAMERA_ALERTS, BODY_TEST, TRIP_FUEL, PAST_TRIPS }
 
 class MainActivity : ComponentActivity() {
 
@@ -283,6 +283,8 @@ class MainActivity : ComponentActivity() {
                 outsideC = if (status == PlugStatus.CONNECTED) live.outsideC else null,
                 volts = if (status == PlugStatus.CONNECTED) live.volts else null,
                 boostBar = if (status == PlugStatus.CONNECTED) live.boostBar else null,
+                gear = if (status == PlugStatus.CONNECTED) live.gear else uk.schofield.carscreen.obd.GearState(),
+                light = if (status == PlugStatus.CONNECTED) live.light else null,
             )
         }
 
@@ -379,6 +381,7 @@ class MainActivity : ComponentActivity() {
                     onHomeSettings = { openSettings(Settings.ACTION_HOME_SETTINGS) },
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
                     onCameraAlerts = { page = Page.CAMERA_ALERTS },
+                    onBodyTest = { page = Page.BODY_TEST },
                     onTripFuel = { page = Page.TRIP_FUEL },
                     overlayAllowed = overlayAllowed,
                     onOverlaySettings = { openOverlaySettings() },
@@ -409,6 +412,16 @@ class MainActivity : ComponentActivity() {
                     onBack = { obd.stopFindingPlugs(); page = Page.SETTINGS },
                 )
                 Page.CAMERA_ALERTS -> uk.schofield.carscreen.ui.CameraAlertsScreen(onBack = { page = Page.SETTINGS })
+                Page.BODY_TEST -> {
+                    val body by obd.body.collectAsState()
+                    uk.schofield.carscreen.ui.BodyTestScreen(
+                        body = body,
+                        ready = status == PlugStatus.CONNECTED && parked,
+                        onRun = { obd.runBodyTest(it) },
+                        onShare = { shareScan() },
+                        onBack = { page = Page.SETTINGS },
+                    )
+                }
                 Page.CAR_SCAN -> CarScanScreen(
                     scan = scan,
                     connected = status == PlugStatus.CONNECTED,
@@ -421,7 +434,17 @@ class MainActivity : ComponentActivity() {
             val onMain = permitted && (page == Page.HOME || page == Page.DRIVING)
             // Road tax and MOT reminders, one at a time: only when not navigating and not moving.
             val today = java.time.LocalDate.now()
-            if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0) {
+            // The engine light comes first: the red strip shows it at once, and this explains it when stopped.
+            LaunchedEffect(dash.status, dash.rpm != null, dash.light) {
+                // Give a cleared light a minute of reading the car before forgetting it was seen.
+                if (dash.rpm != null && dash.light == null) { delay(60_000); prefs.sawLight(null) }
+            }
+            val light = dash.light?.takeIf { prefs.lightSeen != it.codes.joinToString(",") }
+            if (onMain && !navigating && mediaOpen == null && parked && light != null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    uk.schofield.carscreen.ui.EngineLightCard(light) { prefs.sawLight(light.codes.joinToString(",")) }
+                }
+            } else if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0) {
                 Reminder.entries.firstOrNull { it.showNow(prefs, today) }?.let {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ReminderCard(it, prefs, today) }
                 }

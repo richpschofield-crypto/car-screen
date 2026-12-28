@@ -165,7 +165,7 @@ fun FuelBar(fuelPct: Double?, modifier: Modifier = Modifier) {
 
 /** Digital gauges: very large speed, revs as a segmented bar, fuel as a percentage. */
 @Composable
-fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?, modifier: Modifier = Modifier, boostBar: Double? = null) {
+fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?, modifier: Modifier = Modifier, boostBar: Double? = null, gear: uk.schofield.carscreen.obd.GearState = uk.schofield.carscreen.obd.GearState()) {
     val p = LocalPalette.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(
@@ -177,6 +177,7 @@ fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
         ) {
+            GearBadge(gear, Modifier.padding(bottom = 10.dp), small = true)
             Text("Speed", color = p.muted, fontSize = 18.sp)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(speed?.toString() ?: "–", color = p.text, fontSize = 150.sp, fontWeight = FontWeight.Bold, lineHeight = 150.sp)

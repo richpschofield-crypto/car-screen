@@ -22,6 +22,11 @@ The direction arrows (`app/src/main/res/drawable-nodpi/nav_*.png`) are from Goog
 Copyright Google LLC, licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0):
 https://github.com/googlemaps-samples/android-navigation-samples
 
+## Tyre pressure readings
+
+Where the Chevrolet Cruze keeps its tyre pressures is from the OBDb project, used under CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/): https://github.com/OBDb/Chevrolet-Cruze
+
 ## Other artwork
 
 The car photos, app icons and start-up animation were made for this app.

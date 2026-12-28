@@ -55,6 +55,9 @@ data class LiveData(
     val loadPct: Double? = null,
     /** The car's own distance counter, in whole km. */
     val distanceKm: Double? = null,
+    val gear: GearState = GearState(),
+    /** The engine warning light: null when it's off. */
+    val light: EngineLight? = null,
 )
 
 data class ScanLine(val pid: Int, val name: String, val value: String, val raw: String)
@@ -100,6 +103,11 @@ class ObdManager(private val context: Context) {
     private var waiter: CompletableDeferred<String>? = null
     private var supportedPids: Set<Int> = emptySet()
     @Volatile private var pausePolling = false
+    /** True while the reading loop is standing still, so a test can change the plug's settings safely. */
+    @Volatile private var pollingPaused = false
+    private val _body = MutableStateFlow(BodyState())
+    val body: StateFlow<BodyState> = _body
+    private val gears by lazy { GearTracker(obdPrefs.getString("gears", null)) }
 
     // A short diary of the plug connection, added to the car scan report.
     // The same message repeated back to back is kept as one line with a count, so a long
@@ -506,8 +514,11 @@ class ObdManager(private val context: Context) {
         var resetAt = 0L
         var resetKind = ""
         var baro: Double? = null
+        var lightReads = 0
+        gears.pause()
         while (scope.isActive && gatt != null) {
-            if (pausePolling) { delay(200); continue }
+            if (pausePolling) { pollingPaused = true; delay(100); continue }
+            pollingPaused = false
             lastWhy = ""
             val rpm = readPid(Pids.RPM)
             val whyRpm = if (rpm == null) lastWhy else ""
@@ -530,6 +541,7 @@ class ObdManager(private val context: Context) {
             var air = prev.airGps
             var load = prev.loadPct
             var distance = prev.distanceKm
+            var light = prev.light
             if (rpm != null || speed != null) {
                 if (Pids.FUEL_LEVEL in supportedPids && (fuel == null || n % 10 == 0)) {
                     readPid(Pids.FUEL_LEVEL)?.let { fuel = it }
@@ -547,6 +559,14 @@ class ObdManager(private val context: Context) {
                     if (Pids.COOLANT in supportedPids) coolant = readPid(Pids.COOLANT) ?: coolant
                     if (Pids.OUTSIDE in supportedPids) outside = readPid(Pids.OUTSIDE) ?: outside
                     if (Pids.VOLTS in supportedPids) volts = readPid(Pids.VOLTS) ?: volts
+                }
+                // The engine light: believed once two looks in a row say it's on.
+                if (LIGHT_PID in supportedPids && (n % 60 == 12 || (lightReads == 1 && n % 15 == 12))) {
+                    send("0101")?.let { bytesFor(it, LIGHT_PID) }?.firstOrNull()?.let { a ->
+                        lightReads = if (a and 0x80 != 0) minOf(lightReads + 1, 2) else 0
+                        if (lightReads == 0) light = null
+                        else if (lightReads == 2) light = EngineLight(send("03", 3000)?.let { FaultCodes.parse(it) } ?: light?.codes.orEmpty())
+                    }
                 }
             }
             if (rpm == null && speed == null) {
@@ -609,7 +629,11 @@ class ObdManager(private val context: Context) {
                 if (resetAt > 0) note("Car answering again after $resetKind (${System.currentTimeMillis() - resetAt}ms)")
                 resetAt = 0; failures = 0; slow = 0
             }
+            val gear = if (rpm != null && speed != null) gears.sample(rpm, speed, load, System.currentTimeMillis())
+                       else if (failures >= 2) { gears.pause(); GearState() } else prev.gear
+            if (n % 300 == 299) saveGears()
             _live.value = LiveData(
+                gear = gear, light = light,
                 rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
                 coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,
                 airGps = air, loadPct = load, distanceKm = distance,
@@ -617,6 +641,8 @@ class ObdManager(private val context: Context) {
             n++
         }
     }
+
+    private fun saveGears() { obdPrefs.edit().putString("gears", gears.save()).apply() }
 
     private suspend fun readPid(pid: Int): Double? {
         val cmd = "01%02X".format(Locale.UK, pid)
@@ -681,7 +707,7 @@ class ObdManager(private val context: Context) {
 
     /** Read every reading the car says it supports, for the "what does my car report" list. */
     fun runCarScan() {
-        if (_status.value != PlugStatus.CONNECTED || _carScan.value.running) return
+        if (_status.value != PlugStatus.CONNECTED || _carScan.value.running || _body.value.running) return
         scope.launch {
             pausePolling = true
             try {
@@ -724,14 +750,94 @@ class ObdManager(private val context: Context) {
         sb.append("Readings supported: ${s.supported.size}\n")
         sb.append("Fuel level reported: ${if (Pids.FUEL_LEVEL in s.supported) "yes" else "no"}\n\n")
         for (l in s.lines) sb.append("01%02X  %-36s %-16s [%s]\n".format(Locale.UK, l.pid, l.name, l.value, l.raw))
+        sb.append("\n${gears.report()}\n")
+        sb.append("Engine light: ${_live.value.light?.let { "ON " + it.codes.joinToString(" ") } ?: "off or not read"}\n\n")
+        sb.append(BodyTest.report(_body.value))
         return sb.toString()
     }
+
+    // ---------------- Tyre and body test ----------------
+
+    /**
+     * Ask the car's body computer for the tyre pressures, then look for doors, lights and handbrake.
+     * Reading only, parked only. The first run searches; later runs re-read what answered, so they're quick.
+     */
+    fun runBodyTest(setting: CarSetting) {
+        if (_status.value != PlugStatus.CONNECTED || _body.value.running || _carScan.value.running) return
+        if (moving()) { _body.value = _body.value.copy(progress = "Only while parked"); return }
+        _body.value = _body.value.copy(running = true, progress = "Getting ready")
+        scope.launch {
+            var changedPlug = false
+            var ending = "Stopped early"
+            try {
+                pollingPaused = false
+                pausePolling = true
+                withTimeoutOrNull(8000) { while (!pollingPaused) delay(50) } ?: run { ending = "The plug was busy. Try again."; return@launch }
+                val notes = mutableListOf<String>()
+                changedPlug = true
+                if (!talkTo("241", "641")) { ending = "The plug wouldn't take the settings"; return@launch }
+                val replies = BodyTest.TYRES.map { send(BodyTest.ask(it), 1500) }
+                val there = replies.any { BodyTest.someoneThere(it) }
+                notes += "Body computer (241): " + replies.joinToString(" | ") { short(it ?: "no reply") }
+                val tyres = BodyTest.TYRES.mapIndexed { i, d -> BodyTest.tyreKpa(replies[i]?.let { BodyTest.answer(d, it) }) }
+                val answers = sortedMapOf<Int, String>()
+                BodyTest.TYRES.forEachIndexed { i, d -> replies[i]?.let { BodyTest.answer(d, it) }?.let { answers[d] = it } }
+                _body.value = _body.value.copy(tyres = tyres, notes = notes.toList(), progress = "Tyres done")
+
+                if (!there) {
+                    // Nobody home: ask the dash itself before giving up.
+                    if (talkTo("24C", "64C")) {
+                        val dash = BodyTest.TYRES.map { send(BodyTest.ask(it), 1500) }
+                        notes += "Dash (24C): " + dash.joinToString(" | ") { short(it ?: "no reply") }
+                    }
+                    _body.value = _body.value.copy(notes = notes.toList())
+                    ending = "The body computer didn't answer. Save and share it so we can look."
+                    return@launch
+                }
+
+                val first = _body.value.runs.firstOrNull { it.setting == CarSetting.NORMAL }
+                val list = if (setting == CarSetting.NORMAL || first == null) BodyTest.SEARCH else first.answers.keys.filter { it !in BodyTest.TYRES }
+                val until = System.currentTimeMillis() + 120_000
+                var silent = 0
+                for ((i, d) in list.withIndex()) {
+                    if (i % 10 == 0) _body.value = _body.value.copy(progress = "Looking for doors and lights: ${i * 100 / list.size}%")
+                    if (moving()) { ending = "Stopped: the car is moving"; return@launch }
+                    if (System.currentTimeMillis() > until) { notes += "Ran out of time at 22%04X".format(Locale.UK, d); break }
+                    val r = send(BodyTest.ask(d), 1500)
+                    silent = if (r == null) silent + 1 else 0
+                    if (silent >= 4) { ending = "The plug stopped answering"; return@launch }
+                    r?.let { BodyTest.answer(d, it) }?.let { answers[d] = it }
+                }
+                // Read them again: whatever has changed already is just ticking along by itself.
+                val restless = if (setting != CarSetting.NORMAL) emptySet() else answers.keys.toList().filter { d ->
+                    !moving() && send(BodyTest.ask(d), 1500)?.let { BodyTest.answer(d, it) }?.let { it != answers[d] } == true
+                }.toSet()
+                val time = java.text.SimpleDateFormat("HH:mm", Locale.UK).format(java.util.Date())
+                val run = BodyRun(setting, time, answers.toMap(), restless)
+                _body.value = _body.value.copy(notes = notes.toList(), runs = (_body.value.runs.filter { it.setting != setting } + run).sortedBy { it.setting })
+                ending = "Finished"
+            } finally {
+                // A warm start puts every plug setting back to normal before the dials carry on.
+                if (changedPlug) warmRestart()
+                pausePolling = false
+                _body.value = _body.value.copy(running = false, progress = ending)
+            }
+        }
+    }
+
+    private fun moving(): Boolean =
+        (_live.value.speedKmh ?: 0.0) > 0.0 || (uk.schofield.carscreen.CarLink.gps(context).freshKmh() ?: 0.0) >= 8.0
+
+    /** Point the plug at one of the car's computers and listen only to its answers. */
+    private suspend fun talkTo(ask: String, answer: String): Boolean =
+        listOf("ATSH$ask", "ATCRA$answer", "ATFCSH$ask", "ATFCSD300000", "ATFCSM1", "ATST19").map { send(it)?.let { r -> clean(r).contains("OK") } == true }.take(2).all { it }
 
     fun distanceSupported(): Boolean = Pids.DISTANCE in supportedPids || supportedPids.isEmpty()
 
     fun fuelSupported(): Boolean = Pids.FUEL_LEVEL in supportedPids
 
     companion object {
+        private const val LIGHT_PID = 0x01
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }

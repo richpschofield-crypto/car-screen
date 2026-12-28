@@ -417,6 +417,7 @@ fun PhotoHomeScreen(
                                 }
                             }
                         }
+                        GearBadge(dash.gear, Modifier.align(Alignment.TopEnd).padding(12.dp), small = true)
                     }
                 }
             }
@@ -636,6 +637,16 @@ fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit, onTripFuel
                             if (dash.fuelPct != null) "From the car" else "Not reported yet",
                         )
                         val green = Color(0xFF6BE38A); val grey = Color(0x80FFFFFF); val red = Color(0xFFFF6A5A)
+                        CheckRow(
+                            when { !connected -> grey; dash.light != null -> red; else -> green }, "Engine light",
+                            when { !connected -> "–"; dash.light != null -> "On"; else -> "Off" },
+                            when {
+                                !connected -> "Start the engine to check"
+                                dash.light == null -> "No warning from the car"
+                                dash.light.codes.isEmpty() -> "The car didn't give a code"
+                                else -> dash.light.codes.joinToString("\n") { "$it: ${uk.schofield.carscreen.obd.FaultCodes.meaning(it)}" }
+                            },
+                        )
                         CheckRow(
                             when { dash.coolantC == null -> grey; dash.coolantC < 60 -> Amber; else -> green }, "Coolant",
                             dash.coolantC?.let { "${Math.round(it)}°C" } ?: "–",

@@ -81,11 +81,10 @@ class GearTracker(saved: String? = null) {
     private fun fit(): Double? {
         val total = heaps.sum()
         if (total < 200) return null
-        val tries = generateSequence(MIN_SCALE) { it * 1.005 }.takeWhile { it <= MAX_SCALE }.map { it to inGears(it) }.toList()
-        val best = tries.maxBy { it.second.sum() }
-        val hits = best.second.sum()
-        val rival = tries.filter { abs(ln(it.first / best.first)) > 0.06 }.maxOfOrNull { it.second.sum() } ?: 0
-        if (best.second.count { it >= 40 } < 3 || hits < total * 0.6 || hits < rival * 1.25) return null
+        val tries = generateSequence(MIN_SCALE) { it * 1.003 }.takeWhile { it <= MAX_SCALE }.map { it to closeness(it) }.toList()
+        val best = tries.maxBy { it.second }
+        val rival = tries.filter { abs(ln(it.first / best.first)) > 0.06 }.maxOfOrNull { it.second } ?: 0.0
+        if (inGears(best.first).count { it >= 40 } < 3 || best.second < total * 0.4 || best.second < rival * 1.25) return null
         // Settle on the middle of the heaps rather than the first scale that touches them all.
         var sum = 0.0; var n = 0
         for (i in heaps.indices) for (r in RATIOS) {
@@ -93,6 +92,16 @@ class GearTracker(saved: String? = null) {
             if (abs(off) < 0.035) { sum += off * heaps[i]; n += heaps[i] }
         }
         return best.first * exp(sum / n)
+    }
+
+    /** How well the heaps sit on the gears: a reading dead on a gear counts 1, falling away within a few percent. */
+    private fun closeness(s: Double): Double {
+        var sum = 0.0
+        for (i in heaps.indices) if (heaps[i] > 0) {
+            val off = RATIOS.minOf { abs(ln(centre(i) / (it * s))) } / 0.015
+            sum += heaps[i] * exp(-off * off / 2)
+        }
+        return sum
     }
 
     private fun inGears(s: Double): IntArray = IntArray(6) { g ->

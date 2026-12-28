@@ -177,7 +177,7 @@ fun DigitalGauges(speed: Int?, unitLabel: String, rpm: Double?, fuelPct: Double?
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            GearBadge(gear, small = true)
+            GearBadge(gear, Modifier.padding(bottom = 10.dp), small = true)
             Text("Speed", color = p.muted, fontSize = 18.sp)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(speed?.toString() ?: "–", color = p.text, fontSize = 150.sp, fontWeight = FontWeight.Bold, lineHeight = 150.sp)

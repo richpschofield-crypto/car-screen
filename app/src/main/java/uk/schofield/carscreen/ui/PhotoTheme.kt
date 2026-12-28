@@ -408,7 +408,6 @@ fun PhotoHomeScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                GearBadge(dash.gear, small = true)
                                 Text("FUEL", color = Sub, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Text(dash.fuelPct?.let { "${Math.round(it)}%" } ?: "–", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                                 if (dash.boostBar != null) {
@@ -418,6 +417,7 @@ fun PhotoHomeScreen(
                                 }
                             }
                         }
+                        GearBadge(dash.gear, Modifier.align(Alignment.TopEnd).padding(12.dp), small = true)
                     }
                 }
             }

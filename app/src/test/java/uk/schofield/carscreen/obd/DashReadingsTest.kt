@@ -13,7 +13,7 @@ class DashReadingsTest {
         var s = GearState()
         for (i in 0 until n) {
             val v = from + (to - from) * i / n
-            val rpm = v * GearTracker.RATIOS[gear - 1] * real + rnd.nextDouble(-8.0, 8.0)
+            val rpm = v * GearTracker.TYPICAL[gear - 1] * real + rnd.nextDouble(-8.0, 8.0)
             t += 250
             s = sample(rpm, Math.round(v).toDouble(), load, t)
         }
@@ -37,9 +37,9 @@ class DashReadingsTest {
             val g = GearTracker()
             assertNull(g.drive(real, 3, 40.0, 45.0, 100).gear) // one gear isn't enough to go on
             g.town(real)
-            assertEquals("scale $real", real, g.scale!!, real * 0.02)
+            assertEquals("scale $real", real, g.gears!![3] / 0.96, real * 0.02)
             for (gear in 2..6) assertEquals(gear, g.drive(real, gear, 30.0 + gear * 11, 32.0 + gear * 11, 8).gear)
-            assertEquals(g.scale, GearTracker(g.save()).scale)
+            assertArrayEquals(g.gears, GearTracker(g.save()).gears, 0.3)
         }
     }
 
@@ -47,9 +47,9 @@ class DashReadingsTest {
         for (real in listOf(21.5, 25.5, 28.0, 30.5, 34.0, 38.0)) {
             val g = GearTracker()
             g.drive(real, 6, 100.0, 113.0, 2000); g.drive(real, 5, 90.0, 100.0, 60)
-            assertNull(g.scale)
+            assertNull(g.gears)
             g.town(real); g.town(real)
-            g.scale?.let { assertEquals(real, it, real * 0.02) }
+            g.gears?.let { assertEquals(real, it[3] / 0.96, real * 0.02) }
         }
     }
 
@@ -57,7 +57,7 @@ class DashReadingsTest {
         // Revs with no fixed link to speed, as in an automatic: never claims to know the gear.
         val g = GearTracker()
         repeat(5000) { i -> t += 250; g.sample(1200.0 + (i * 7 % 1500), 30.0 + i % 60, 40.0, t) }
-        assertNull(g.scale)
+        assertNull(g.gears)
     }
 
     @Test fun arrows() {
@@ -112,9 +112,9 @@ class DashReadingsTest {
                 g.drive(real, 4, 50.0, 70.0, 40); g.clutch(70.0); g.drive(real, 5, 70.0, 90.0, 40); g.clutch(90.0)
                 g.drive(real, 6, 100.0, 113.0, 1000)
             }
-            assertEquals("scale $real", real, g.scale!!, real * 0.02)
+            assertEquals("scale $real", real, g.gears!![3] / 0.96, real * 0.02)
             // Readings saved by the last version, before it could work them out, are enough by themselves.
-            assertEquals(real, GearTracker("|" + g.save().substringAfter('|')).scale!!, real * 0.02)
+            assertEquals(real, GearTracker(g.save()).gears!![3] / 0.96, real * 0.02)
         }
     }
 
@@ -137,5 +137,33 @@ class DashReadingsTest {
         s.take(ok); assertFalse(s.unsure); assertEquals(ok, s.shown)
         s.take(bad); s.take(bad); assertEquals(bad, s.shown)
         s.take(listOf(null, null, null, null)); assertEquals(bad, s.shown)
+    }
+
+    @Test fun gearsFromTheRealCar() {
+        // The heaps in the 29 Dec 2026 19:49 car scan, which the last version couldn't make sense of.
+        val scan = "28.4:6 28.7:48 28.9:529 29.2:678 29.5:215 29.8:14 40.2:18 40.6:250 41.0:462 41.4:371 41.8:140 42.3:26 " +
+            "64.2:16 64.8:56 65.5:186 66.1:212 66.8:193 67.4:94 68.1:23 68.8:8 114.3:6"
+        val heaps = IntArray(260)
+        scan.split(' ').map { it.split(':') }.forEach { (r, n) -> heaps[Math.floor(Math.log(r.toDouble() / 12.0) / Math.log(1.01)).toInt()] += n.toInt() }
+        val g = GearTracker("|" + heaps.joinToString(","))
+        val k = g.gears!!
+        println("REAL CAR " + g.report())
+        assertEquals(66.4, k[1], 1.0); assertEquals(41.0, k[2], 0.6); assertEquals(29.1, k[3], 0.4)
+        fun at(rpm: Double, kmh: Double): GearState { g.pause(); var s = GearState(); repeat(10) { t += 250; s = g.sample(rpm, kmh, 40.0, t) }; return s }
+        assertEquals(1, at(114.3 * 15, 15.0).gear)
+        assertEquals(2, at(66.4 * 25, 25.0).gear)
+        assertEquals(3, at(41.0 * 45, 45.0).gear)
+        assertEquals(4, at(29.1 * 60, 60.0).gear)
+        assertEquals(GearState(4, 1), at(29.1 * 75, 75.0))
+    }
+
+    @Test fun lateTyreAnswersGoToTheRightTyre() = kotlinx.coroutines.runBlocking {
+        // As it happened on 29 Dec: the first question timed out and its answer came back to the second.
+        val said = ArrayDeque(listOf("NO DATA", "6250051028", "62500710AC", "62500810AC", "62500610AC"))
+        val asked = mutableListOf<String>()
+        val got = BodyTest.askTyres { asked += it; said.removeFirst() }
+        assertEquals(mapOf(0x5005 to "1028", 0x5006 to "10AC", 0x5007 to "10AC", 0x5008 to "10AC"), got)
+        assertEquals("225006", asked.last())
+        assertTrue(BodyTest.askTyres { null }.isEmpty())
     }
 }

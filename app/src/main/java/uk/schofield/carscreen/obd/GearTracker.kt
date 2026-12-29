@@ -8,13 +8,14 @@ import kotlin.math.ln
 data class GearState(val gear: Int? = null, val shift: Int = 0)
 
 /**
- * Works out the gear from revs and speed. The spacing between the Astra's six gears is known; what isn't
- * is the final drive and exact tyre size, which scale all six together. That one number ([scale]) is learned
- * by driving: steady readings pile up in up to six heaps, and the scale is the one that lines the gears up with them.
- * Nothing is shown until at least three gears line up clearly.
+ * Works out the gear from revs and speed. Each gear has its own revs per km/h, so steady readings pile up in
+ * one heap per gear. The heaps are numbered by comparing their spacing with a typical six-speed diesel box;
+ * the car's real ratios can be several percent different, so the heaps themselves are what the gear is judged by.
+ * Nothing is shown until at least three gears line up and no other numbering comes close.
  */
 class GearTracker(saved: String? = null) {
-    var scale: Double? = null
+    /** Revs per km/h in each gear, first to sixth, once worked out. */
+    var gears: DoubleArray? = null
         private set
     private val heaps = IntArray(BINS)
     private var lastRatio = 0.0
@@ -27,14 +28,12 @@ class GearTracker(saved: String? = null) {
     private var trend = 0.0
 
     init {
-        saved?.split('|')?.takeIf { it.size == 2 }?.let { (s, h) ->
-            val v = h.split(',').mapNotNull { it.toIntOrNull() }
-            if (v.size == BINS) v.forEachIndexed { i, n -> heaps[i] = n }
-            scale = s.toDoubleOrNull()?.takeIf { it in MIN_SCALE..MAX_SCALE } ?: fit()
-        }
+        // Saved as "|heaps"; older versions put a number before the bar, which is no longer needed.
+        val v = saved?.substringAfter('|')?.split(',')?.mapNotNull { it.toIntOrNull() }
+        if (v?.size == BINS) { v.forEachIndexed { i, n -> heaps[i] = n }; gears = fit() }
     }
 
-    fun save(): String = "${scale ?: ""}|${heaps.joinToString(",")}"
+    fun save(): String = "|" + heaps.joinToString(",")
 
     /** Forget what gear we were in, when the car stops answering. */
     fun pause() { steady = 0; gear = null; wish = 0; lastRatio = 0.0; trend = 0.0; lastKmh = 0.0 }
@@ -47,22 +46,21 @@ class GearTracker(saved: String? = null) {
         steady = if (lastRatio > 0 && abs(ln(ratio / lastRatio)) < 0.03) steady + 1 else 0
         lastRatio = ratio
         if (steady >= 2 && kmh >= 20 && rpm >= 1000) learn(ratio)
-        val s = scale ?: return GearState()
-        val near = RATIOS.indices.minBy { abs(ln(ratio / (RATIOS[it] * s))) }
-        val fits = abs(ln(ratio / (RATIOS[near] * s))) < 0.06
-        if (!fits) { gear = null; wish = 0; return GearState() }
+        val known = gears ?: return GearState()
+        val near = known.indices.minBy { abs(ln(ratio / known[it])) }
+        if (abs(ln(ratio / known[near])) > 0.08) { gear = null; wish = 0; return GearState() }
         if (steady >= 1) gear = near + 1
         val g = gear ?: return GearState()
-        val now = advice(g, rpm, load)
+        val now = advice(g, rpm, load, known)
         if (now != wish) { wish = now; wishSince = atMs }
         return GearState(g, if (wish != 0 && atMs - wishSince >= HOLD_MS) wish else 0)
     }
 
-    private fun advice(g: Int, rpm: Double, load: Double?): Int {
+    private fun advice(g: Int, rpm: Double, load: Double?, known: DoubleArray): Int {
         val l = load ?: 40.0
         // Working hard, hold on to the gear for longer; cruising, change up early.
         val upAt = 1900.0 + (l - 40).coerceIn(0.0, 60.0) / 60 * 900
-        if (g < 6 && l > 5 && trend > -0.15 && rpm > upAt && rpm * RATIOS[g] / RATIOS[g - 1] > 1250) return 1
+        if (g < 6 && l > 5 && trend > -0.15 && rpm > upAt && rpm * known[g] / known[g - 1] > 1250) return 1
         if (g > 1 && trend > -0.15 && l > 15 && (rpm < 1000 || (rpm < 1250 && l > 75))) return -1
         return 0
     }
@@ -74,60 +72,67 @@ class GearTracker(saved: String? = null) {
         if (++sinceLearn < 40) return
         sinceLearn = 0
         if (heaps.sum() > 8000) for (i in heaps.indices) heaps[i] /= 2
-        fit()?.let { scale = it }
+        fit()?.let { gears = it }
     }
 
-    /** The scale that best lines the six gears up with the heaps, or null while it's still a guess. */
-    private fun fit(): Double? {
-        if (heaps.sum() < 200) return null
-        val total = heaps.sumOf { minOf(it, ENOUGH) }
-        val tries = generateSequence(MIN_SCALE) { it * 1.003 }.takeWhile { it <= MAX_SCALE }.map { it to closeness(it) }.toList()
-        val best = tries.maxBy { it.second }
-        val rival = tries.filter { abs(ln(it.first / best.first)) > 0.06 }.maxOfOrNull { it.second } ?: 0.0
-        if (inGears(best.first).count { it >= 40 } < 3 || best.second < total * 0.4 || best.second < rival * 1.2) return null
-        // Settle on the middle of the heaps rather than the first scale that touches them all.
-        var sum = 0.0; var n = 0
-        for (i in heaps.indices) for (r in RATIOS) {
-            val off = ln(centre(i) / (r * best.first))
-            if (abs(off) < 0.035) { sum += off * minOf(heaps[i], ENOUGH); n += minOf(heaps[i], ENOUGH) }
+    /** The middle of each clear heap, lowest revs per km/h (highest gear) first. */
+    private fun peaks(): List<Double> {
+        fun near(i: Int) = (i - 2..i + 2).sumOf { heaps.getOrElse(it) { 0 } }
+        val sizes = IntArray(BINS) { near(it) }
+        val enough = maxOf(40, sizes.max() / 50)
+        val out = mutableListOf<Double>()
+        for (i in heaps.indices) {
+            if (sizes[i] < enough) continue
+            val best = (maxOf(0, i - 6)..minOf(BINS - 1, i + 6)).maxBy { sizes[it] }
+            if (best != i) continue
+            var sum = 0.0; var n = 0
+            for (j in i - 3..i + 3) heaps.getOrNull(j)?.let { sum += ln(centre(j)) * it; n += it }
+            out += exp(sum / n)
         }
-        return best.first * exp(sum / n)
+        return out
     }
 
-    /** How well the heaps sit on the gears: a reading dead on a gear counts 1, falling away within a few percent. */
-    private fun closeness(s: Double): Double {
-        var sum = 0.0
-        for (i in heaps.indices) if (heaps[i] > 0) {
-            val off = RATIOS.minOf { abs(ln(centre(i) / (it * s))) } / 0.015
-            sum += minOf(heaps[i], ENOUGH) * exp(-off * off / 2)
+    /** Number the heaps, or null while it's still a guess. */
+    private fun fit(): DoubleArray? {
+        val p = peaks()
+        if (p.size !in 3..6) return null
+        // Every way of calling these heaps gears, highest gear first, with how badly each one fits.
+        val tries = choose(p.size).map { set ->
+            val off = p.indices.map { ln(p[it] / TYPICAL[set[it]]) }
+            val mid = (off.max() + off.min()) / 2
+            Triple(set, exp(mid), off.max() - mid)
+        }.filter { it.second in MIN_SCALE..MAX_SCALE }.sortedBy { it.third }
+        val best = tries.firstOrNull() ?: return null
+        val rival = tries.getOrNull(1)?.third ?: 1.0
+        if (best.third > 0.06 || rival < maxOf(0.045, best.third * 1.6)) return null
+        // A gear not driven in yet is guessed from the nearest one that has been.
+        return DoubleArray(6) { g ->
+            val seen = best.first.indexOf(g)
+            if (seen >= 0) p[seen] else {
+                val next = best.first.indices.minBy { abs(best.first[it] - g) }
+                TYPICAL[g] * p[next] / TYPICAL[best.first[next]]
+            }
         }
-        return sum
     }
 
-    private fun inGears(s: Double): IntArray = IntArray(6) { g ->
-        val lo = bin(RATIOS[g] * s * 0.97).coerceAtLeast(0); val hi = bin(RATIOS[g] * s * 1.03).coerceAtMost(BINS - 1)
-        var n = 0
-        for (i in lo..hi) n += heaps[i]
-        n
-    }
+    private fun choose(n: Int): List<List<Int>> =
+        (0 until 64).filter { Integer.bitCount(it) == n }.map { m -> (5 downTo 0).filter { m shr it and 1 == 1 } }
 
-    /** A line for the car scan report. */
+    /** Lines for the car scan report. */
     fun report(): String {
-        val s = scale
-        val piles = "\nRevs per km/h: " + heaps.indices.filter { heaps[it] >= 5 }.joinToString(" ") { "%.1f:%d".format(java.util.Locale.UK, centre(it), heaps[it]) }
-        return (if (s == null) "Gears: still learning (${heaps.sum()} steady readings so far)"
-        else "Gears: learned, scale %.2f; steady readings in gears 1-6: %s of %d".format(java.util.Locale.UK, s, inGears(s).joinToString(" "), heaps.sum())) + piles
+        val uk = java.util.Locale.UK
+        val g = gears
+        return "Gears: " + (if (g == null) "still learning" else "learned, revs per km/h in 1-6: " + g.joinToString(" ") { "%.1f".format(uk, it) }) +
+            " (${heaps.sum()} steady readings)\nRevs per km/h: " +
+            heaps.indices.filter { heaps[it] >= 5 }.joinToString(" ") { "%.1f:%d".format(uk, centre(it), heaps[it]) }
     }
 
     companion object {
-        /** Astra J six-speed manual behind the 1.6 diesel. */
-        val RATIOS = doubleArrayOf(3.82, 2.05, 1.30, 0.96, 0.74, 0.61)
-        // Revs per km/h in a 1:1 gear: final drives from about 2.4 to 4.7 on the Astra's tyres.
+        /** A typical six-speed diesel box, first to sixth. */
+        val TYPICAL = doubleArrayOf(3.82, 2.05, 1.30, 0.96, 0.74, 0.61)
+        // Revs per km/h in a 1:1 gear, for any likely final drive and tyre size.
         const val MIN_SCALE = 20.0
         const val MAX_SCALE = 40.0
-        // A long motorway run piles thousands of readings on one gear. Past this many they add nothing,
-        // so the other gears still get their say.
-        private const val ENOUGH = 40
         const val HOLD_MS = 1200L
         private const val BINS = 260
         private const val LOW = 12.0

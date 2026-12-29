@@ -31,8 +31,10 @@ class TyreSteadier {
     private var waiting: List<Double?>? = null
     val unsure: Boolean get() = waiting != null
 
-    fun take(now: List<Double?>) {
-        if (now.all { it == null }) return
+    fun take(got: List<Double?>) {
+        if (got.all { it == null }) return
+        // A tyre that didn't answer this time keeps its last figure.
+        val now = got.mapIndexed { i, v -> v ?: shown.getOrNull(i) }
         if (shown.isEmpty() || same(now, shown) || waiting?.let { same(now, it) } == true) { shown = now; waiting = null } else waiting = now
     }
 

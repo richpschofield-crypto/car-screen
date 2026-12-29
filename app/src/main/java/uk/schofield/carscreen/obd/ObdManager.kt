@@ -109,6 +109,8 @@ class ObdManager(private val context: Context) {
     @Volatile private var pollingPaused = false
     private val _body = MutableStateFlow(BodyState())
     val body: StateFlow<BodyState> = _body
+    /** The last tyre reading while driving, for the report. */
+    @Volatile private var lastTyres = "none yet"
     private val gears by lazy { GearTracker(obdPrefs.getString("gears", null)) }
 
     // A short diary of the plug connection, added to the car scan report.
@@ -642,7 +644,10 @@ class ObdManager(private val context: Context) {
             if (rpm != null && speed != null && n > 20 && tyreTrouble < 2 && System.currentTimeMillis() - tyresAt > wait) {
                 val got = readTyres()
                 tyresAt = System.currentTimeMillis()
-                if (got != null) steadier.take(got)
+                if (got != null) {
+                    steadier.take(got)
+                    lastTyres = java.text.SimpleDateFormat("HH:mm", Locale.UK).format(java.util.Date()) + "  " + got.joinToString("  ") { k -> k?.let { "%.1f".format(Locale.UK, BodyTest.psi(it)) } ?: "-" }
+                }
                 else {
                     tyreTrouble++
                     note("Tyre reading upset the plug" + if (tyreTrouble >= 2) " again - no more until it reconnects" else "")
@@ -769,6 +774,7 @@ class ObdManager(private val context: Context) {
         for (l in s.lines) sb.append("01%02X  %-36s %-16s [%s]\n".format(Locale.UK, l.pid, l.name, l.value, l.raw))
         sb.append("\n${gears.report()}\n")
         sb.append("Engine light: ${_live.value.light?.let { "ON " + it.codes.joinToString(" ") } ?: "off or not read"}\n\n")
+        sb.append("Last tyre reading while driving (FL FR RR RL, psi): $lastTyres\n\n")
         sb.append(BodyTest.report(_body.value))
         return sb.toString()
     }
@@ -793,12 +799,13 @@ class ObdManager(private val context: Context) {
                 val notes = mutableListOf<String>()
                 changedPlug = true
                 if (!talkTo("241", "641")) { ending = "The plug wouldn't take the settings"; return@launch }
-                val replies = BodyTest.TYRES.map { send(BodyTest.ask(it), 1500) }
+                val replies = mutableListOf<String>()
+                val tyreAnswers = BodyTest.askTyres(replies) { send(it, 1500) }
                 val there = replies.any { BodyTest.someoneThere(it) }
-                notes += "Body computer (241): " + replies.joinToString(" | ") { short(it ?: "no reply") }
-                val tyres = BodyTest.TYRES.mapIndexed { i, d -> BodyTest.tyreKpa(replies[i]?.let { BodyTest.answer(d, it) }) }
+                notes += "Body computer (241): " + replies.joinToString(" | ") { short(it) }
+                val tyres = BodyTest.TYRES.map { BodyTest.tyreKpa(tyreAnswers[it]) }
                 val answers = sortedMapOf<Int, String>()
-                BodyTest.TYRES.forEachIndexed { i, d -> replies[i]?.let { BodyTest.answer(d, it) }?.let { answers[d] = it } }
+                answers.putAll(tyreAnswers)
                 _body.value = _body.value.copy(tyres = tyres, notes = notes.toList(), progress = "Tyres done")
 
                 if (!there) {
@@ -848,7 +855,8 @@ class ObdManager(private val context: Context) {
     /** The four pressures, or null if the plug didn't go back to reading the engine properly afterwards. */
     private suspend fun readTyres(): List<Double?>? {
         send("ATSH241"); send("ATCRA641")
-        val all = BodyTest.TYRES.map { d -> BodyTest.tyreKpa(send(BodyTest.ask(d), 1000)?.let { BodyTest.answer(d, it) }) }
+        val got = BodyTest.askTyres { send(it, 1000) }
+        val all = BodyTest.TYRES.map { BodyTest.tyreKpa(got[it]) }
         send("ATCRA"); send("ATAR")
         val back = send("ATSH7DF")?.let { clean(it).contains("OK") } == true
         // This link drops the odd answer anyway, so have a second go before calling it trouble.

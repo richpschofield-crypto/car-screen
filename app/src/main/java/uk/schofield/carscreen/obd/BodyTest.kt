@@ -41,6 +41,23 @@ object BodyTest {
         return lines.firstOrNull { it.startsWith(marker) }?.drop(6)?.takeIf { v -> v.isNotEmpty() && v.all { it.isDigit() || it in 'A'..'F' } }
     }
 
+    /**
+     * Ask for all four tyres. An answer can arrive late, in reply to the next question, so each one is
+     * filed by the tyre it names rather than by which question was asked, and any still missing are asked for again.
+     */
+    suspend fun askTyres(heard: MutableList<String> = mutableListOf(), send: suspend (String) -> String?): Map<Int, String> {
+        val got = mutableMapOf<Int, String>()
+        repeat(3) {
+            for (d in TYRES.filter { it !in got }) {
+                if (d in got) continue
+                val r = send(ask(d))
+                heard += r?.trim()?.replace(Regex("\\s+"), " ") ?: "no reply"
+                if (r != null) TYRES.forEach { t -> answer(t, r)?.let { got[t] = it } }
+            }
+        }
+        return got
+    }
+
     /** True if the computer answered at all, even to say no. */
     fun someoneThere(reply: String?): Boolean = reply != null && reply.uppercase(Locale.UK).replace(" ", "").let { "7F22" in it || Regex("62[0-9A-F]{4}").containsMatchIn(it) }
 

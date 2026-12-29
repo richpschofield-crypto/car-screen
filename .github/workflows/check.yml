@@ -11,5 +11,5 @@ jobs:
       - run: |
           if [ -x ./gradlew ]; then G=./gradlew; else G=gradle; fi
           $G :app:testReleaseUnitTest --info > log.txt 2>&1; r=$?
-          grep -E 'REAL CAR|Revs per|FAILED|^e: |AssertionError|tests completed|BUILD|Exception.* at | at .*DashReadingsTest|PASSED' log.txt | sed 's/^/R> /' | head -120; exit $r
+          grep -E 'REAL CAR|e: file|warning: unable|Revs per|FAILED|^e: |AssertionError|tests completed|BUILD|Exception.* at | at .*DashReadingsTest|PASSED' log.txt | sed 's/^/R> /' | head -120; grep -A12 'went wrong' log.txt | sed 's/^/R> /'; exit $r
         shell: bash {0}

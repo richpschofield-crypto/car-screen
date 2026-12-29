@@ -129,6 +129,8 @@ class ObdManager(private val context: Context) {
             while (log.size > 300) log.removeFirst()
         }
     }
+    /** Something from elsewhere in the app that belongs in the car scan's diary. */
+    fun remark(msg: String) = note(msg)
     fun connectionLog(): String = synchronized(log) {
         log.joinToString("\n") { e ->
             if (e.count == 1) "${e.first}  ${e.msg}" else "${e.first}-${e.last}  ${e.msg}  (x${e.count})"

@@ -285,6 +285,8 @@ class MainActivity : ComponentActivity() {
                 boostBar = if (status == PlugStatus.CONNECTED) live.boostBar else null,
                 gear = if (status == PlugStatus.CONNECTED) live.gear else uk.schofield.carscreen.obd.GearState(),
                 light = if (status == PlugStatus.CONNECTED) live.light else null,
+                tyres = if (status == PlugStatus.CONNECTED) live.tyres else emptyList(),
+                lowTyres = if (status == PlugStatus.CONNECTED) uk.schofield.carscreen.obd.Tyres.low(live.tyres, uk.schofield.carscreen.obd.Tyres.parse(prefs.tyresUsual)) else emptyList(),
             )
         }
 
@@ -382,6 +384,7 @@ class MainActivity : ComponentActivity() {
                     onBluetoothSettings = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) },
                     onCameraAlerts = { page = Page.CAMERA_ALERTS },
                     onBodyTest = { page = Page.BODY_TEST },
+                    onCarCheck = { page = Page.CAR_CHECK },
                     onTripFuel = { page = Page.TRIP_FUEL },
                     overlayAllowed = overlayAllowed,
                     onOverlaySettings = { openOverlaySettings() },
@@ -439,10 +442,16 @@ class MainActivity : ComponentActivity() {
                 // Give a cleared light a minute of reading the car before forgetting it was seen.
                 if (dash.rpm != null && dash.light == null) { delay(60_000); prefs.sawLight(null) }
             }
+            // Pumped up again: warn afresh next time.
+            LaunchedEffect(dash.tyres, dash.lowTyres) { if (dash.tyres.size == 4 && dash.tyres.none { it == null } && dash.lowTyres.isEmpty() && prefs.tyresSeen != null) prefs.sawTyres(null) }
             val light = dash.light?.takeIf { prefs.lightSeen != it.codes.joinToString(",") }
             if (onMain && !navigating && mediaOpen == null && parked && light != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     uk.schofield.carscreen.ui.EngineLightCard(light) { prefs.sawLight(light.codes.joinToString(",")) }
+                }
+            } else if (onMain && !navigating && mediaOpen == null && parked && dash.lowTyres.isNotEmpty() && prefs.tyresSeen != dash.lowTyres.joinToString(",")) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    uk.schofield.carscreen.ui.TyreCard(dash.tyres, dash.lowTyres) { prefs.sawTyres(dash.lowTyres.joinToString(",")) }
                 }
             } else if (onMain && !navigating && mediaOpen == null && (dash.speedKmh ?: 0.0) < 3.0) {
                 Reminder.entries.firstOrNull { it.showNow(prefs, today) }?.let {

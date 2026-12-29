@@ -93,6 +93,14 @@ class Prefs(context: Context) {
         private set
     fun sawLight(codes: String?) { lightSeen = codes; sp.edit().putString("lightSeen", codes).apply() }
 
+    /** The tyre pressures you've said are right (kPa), and the low tyres last warned about. */
+    var tyresUsual by mutableStateOf(sp.getString("tyresUsual", null))
+        private set
+    var tyresSeen by mutableStateOf(sp.getString("tyresSeen", null))
+        private set
+    fun changeTyresUsual(v: List<Double>) { tyresUsual = v.joinToString(","); sp.edit().putString("tyresUsual", tyresUsual).apply() }
+    fun sawTyres(low: String?) { tyresSeen = low; sp.edit().putString("tyresSeen", low).apply() }
+
     /** When the road tax is due (yyyy-mm-dd), and the day the reminder was last put off. */
     var taxDue by mutableStateOf(sp.getString("taxDue", null))
         private set

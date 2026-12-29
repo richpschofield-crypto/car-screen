@@ -74,6 +74,9 @@ data class DashState(
     val boostBar: Double? = null,
     val gear: GearState = GearState(),
     val light: EngineLight? = null,
+    /** Tyre pressures in kPa, and which of them are low. */
+    val tyres: List<Double?> = emptyList(),
+    val lowTyres: List<Int> = emptyList(),
 )
 
 /** Short warnings worked out from the car's readings. Empty when all is well. */
@@ -81,6 +84,9 @@ fun carAlerts(dash: DashState): List<String> {
     if (dash.status != PlugStatus.CONNECTED) return emptyList()
     val out = mutableListOf<String>()
     dash.light?.let { l -> out += "Engine light" + (l.codes.firstOrNull()?.let { " · $it" } ?: " on") }
+    dash.lowTyres.firstOrNull()?.let { i ->
+        out += if (dash.lowTyres.size > 1) "Tyres low · ${dash.lowTyres.size} of them" else "Tyre low · ${uk.schofield.carscreen.obd.BodyTest.WHEELS[i].lowercase()} ${psiText(dash.tyres.getOrNull(i))}"
+    }
     val running = (dash.rpm ?: 0.0) > 500
     dash.volts?.let { v ->
         if (running && v < 12.6) out += "Battery not charging · %.1f V".format(v)
@@ -98,7 +104,7 @@ fun CarAlertStrip(dash: DashState, modifier: Modifier = Modifier) {
     if (alerts.isEmpty()) return
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         alerts.forEach { a ->
-            val serious = a.startsWith("Battery") || a.startsWith("Charging") || a.startsWith("Engine light")
+            val serious = a.startsWith("Battery") || a.startsWith("Charging") || a.startsWith("Engine light") || a.startsWith("Tyre")
             Box(
                 Modifier
                     .background(if (serious) Color(0xFFE5332A) else Color(0xFFFFB020), RoundedCornerShape(999.dp))
@@ -558,6 +564,7 @@ fun SettingsScreen(
     onCameraAlerts: () -> Unit = {},
     onTripFuel: () -> Unit = {},
     onBodyTest: () -> Unit = {},
+    onCarCheck: () -> Unit = {},
     customCarPhotos: Boolean = false,
     onPickCarPhoto: (String) -> Unit = {},
     onStandardCarPhotos: () -> Unit = {},
@@ -662,6 +669,9 @@ fun SettingsScreen(
         }
         SettingRow("Trip and fuel", "Your trip, what it cost, and your fuel log. You can also tap Car on the map, or the fuel bar.") {
             ActionButton("Open", onClick = onTripFuel)
+        }
+        SettingRow("Car Check", "Tyre pressures, the engine light, and how the car is doing.") {
+            ActionButton("Open", onClick = onCarCheck)
         }
         SettingRow("Car scan", "Lists every reading your car reports. Run it parked with the engine running.") {
             ActionButton("Open car scan", enabled = status == PlugStatus.CONNECTED, onClick = onCarScan)

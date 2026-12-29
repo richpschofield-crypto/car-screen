@@ -629,6 +629,7 @@ fun CarCheckScreen(prefs: Prefs, dash: DashState, onBack: () -> Unit, onTripFuel
                                 }
                             }
                         }
+                        TyrePanel(dash.tyres, dash.lowTyres, prefs.tyresUsual != null, onSetUsual = { prefs.changeTyresUsual(dash.tyres.filterNotNull()) })
                         CheckRow(if (connected) Color(0xFF6BE38A) else Amber, "Car connection", if (connected) "Connected" else "Not connected", if (connected) "OBD plug talking to the car" else "Start the engine to connect")
                         CheckRow(if (dash.rpm != null) Color(0xFF6BE38A) else Color(0x80FFFFFF), "Revs", dash.rpm?.let { "%,d".format(it.toInt()) } ?: "–", "From the car")
                         CheckRow(

@@ -58,6 +58,8 @@ data class LiveData(
     val gear: GearState = GearState(),
     /** The engine warning light: null when it's off. */
     val light: EngineLight? = null,
+    /** Tyre pressures in kPa, in the order of [BodyTest.WHEELS]; empty until read. */
+    val tyres: List<Double?> = emptyList(),
 )
 
 data class ScanLine(val pid: Int, val name: String, val value: String, val raw: String)
@@ -515,6 +517,9 @@ class ObdManager(private val context: Context) {
         var resetKind = ""
         var baro: Double? = null
         var lightReads = 0
+        val steadier = TyreSteadier()
+        var tyresAt = 0L
+        var tyreTrouble = 0
         gears.pause()
         while (scope.isActive && gatt != null) {
             if (pausePolling) { pollingPaused = true; delay(100); continue }
@@ -632,8 +637,20 @@ class ObdManager(private val context: Context) {
             val gear = if (rpm != null && speed != null) gears.sample(rpm, speed, load, System.currentTimeMillis())
                        else if (failures >= 2) { gears.pause(); GearState() } else prev.gear
             if (n % 300 == 299) saveGears()
+            // Tyres live in another of the car's computers, so the dials pause for about a second. Every two minutes is plenty.
+            val wait = if (steadier.unsure) 10_000L else 120_000L
+            if (rpm != null && speed != null && n > 20 && tyreTrouble < 2 && System.currentTimeMillis() - tyresAt > wait) {
+                val got = readTyres()
+                tyresAt = System.currentTimeMillis()
+                if (got != null) steadier.take(got)
+                else {
+                    tyreTrouble++
+                    note("Tyre reading upset the plug" + if (tyreTrouble >= 2) " again - no more until it reconnects" else "")
+                    warmRestart()
+                }
+            }
             _live.value = LiveData(
-                gear = gear, light = light,
+                gear = gear, light = light, tyres = steadier.shown,
                 rpm = rpm ?: prev.rpm, speedKmh = speed ?: prev.speedKmh, fuelPct = fuel,
                 coolantC = coolant, outsideC = outside, volts = volts, boostBar = boost,
                 airGps = air, loadPct = load, distanceKm = distance,
@@ -827,6 +844,16 @@ class ObdManager(private val context: Context) {
 
     private fun moving(): Boolean =
         (_live.value.speedKmh ?: 0.0) > 0.0 || (uk.schofield.carscreen.CarLink.gps(context).freshKmh() ?: 0.0) >= 8.0
+
+    /** The four pressures, or null if the plug didn't go back to reading the engine properly afterwards. */
+    private suspend fun readTyres(): List<Double?>? {
+        send("ATSH241"); send("ATCRA641")
+        val all = BodyTest.TYRES.map { d -> BodyTest.tyreKpa(send(BodyTest.ask(d), 1000)?.let { BodyTest.answer(d, it) }) }
+        send("ATCRA"); send("ATAR")
+        val back = send("ATSH7DF")?.let { clean(it).contains("OK") } == true
+        // This link drops the odd answer anyway, so have a second go before calling it trouble.
+        return if (back && (readPid(Pids.RPM) != null || readPid(Pids.RPM) != null)) all else null
+    }
 
     /** Point the plug at one of the car's computers and listen only to its answers. */
     private suspend fun talkTo(ask: String, answer: String): Boolean =

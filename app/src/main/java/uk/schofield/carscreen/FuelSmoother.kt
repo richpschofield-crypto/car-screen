@@ -65,8 +65,10 @@ class FuelSmoother(start: Double?) {
                 val here = middle(last)
                 if (here - spot >= RISE_ON_SPOT && last.max() - last.min() <= 4) {
                     // Same slope before and after, so the difference is all fuel.
-                    level = (now + here - spot).coerceIn(0.0, 100.0)
-                    s.spot = here
+                    val after = (now + here - spot).coerceIn(0.0, 100.0)
+                    level = after
+                    // Keep looking, as the reading can rise in steps, but don't count this fuel twice.
+                    s.spot = here; s.before = after
                     remark = "Fill-up spotted: fuel ${f(spot)} before switching off, ${f(here)} after, on the same spot"
                     return now
                 }

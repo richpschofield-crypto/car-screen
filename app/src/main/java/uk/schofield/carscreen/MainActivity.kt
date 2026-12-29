@@ -250,9 +250,10 @@ class MainActivity : ComponentActivity() {
             var jumpedAt = 0L
             while (true) {
                 val raw = obd.live.value.fuelPct
+                val at = System.currentTimeMillis()
                 if (obd.status.value == PlugStatus.CONNECTED && raw != null) {
                     val kmh = obd.live.value.speedKmh ?: gps.kmh.value ?: 0.0
-                    val beforeFill = smoother.sample(raw, moving = kmh > 1.0)
+                    val beforeFill = smoother.sample(raw, moving = kmh > 1.0, engineOn = (obd.live.value.rpm ?: 0.0) > 300, atMs = at)
                     fuelLevel = smoother.level
                     if (beforeFill != null) {
                         // The gauge can rise in more than one step: the level before the first is the one that counts.
@@ -265,7 +266,8 @@ class MainActivity : ComponentActivity() {
                     }
                     // Remember the level every so often, so the gauge starts from it next time.
                     if (beforeFill != null || ticks++ % 15 == 0) smoother.level?.let { prefs.fuelLastRaw = it.toFloat() }
-                } else smoother.pause()
+                } else smoother.pause(moving = (gps.kmh.value ?: 0.0) > 8.0, atMs = at)
+                smoother.takeRemark()?.let { obd.remark(it) }
                 delay(1000)
             }
         }
@@ -482,7 +484,7 @@ class MainActivity : ComponentActivity() {
                             TripLog.addFill(l, p, b, at, km); addingFill = false
                         },
                         onLater = { if (trips.pending != null) TripLog.later(); addingFill = false },
-                        onNoFill = { TripLog.noFill(); addingFill = false },
+                        onNoFill = { TripLog.noFill(); prefs.fuelBeforeFillRaw = -1f; obd.remark("You said: didn't fill up"); addingFill = false },
                     )
                 }
             }

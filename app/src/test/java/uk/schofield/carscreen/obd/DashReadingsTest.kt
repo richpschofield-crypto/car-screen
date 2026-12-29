@@ -33,7 +33,7 @@ class DashReadingsTest {
     }
 
     @Test fun learnsTheGearsFromATownDrive() {
-        for (real in listOf(25.5, 28.0, 30.5, 34.0)) {
+        for (real in listOf(21.5, 25.5, 28.0, 30.5, 34.0, 38.0)) {
             val g = GearTracker()
             assertNull(g.drive(real, 3, 40.0, 45.0, 100).gear) // one gear isn't enough to go on
             g.town(real)
@@ -44,7 +44,7 @@ class DashReadingsTest {
     }
 
     @Test fun motorwayFirstDoesNotGuessWrong() {
-        for (real in listOf(25.5, 28.0, 30.5, 34.0)) {
+        for (real in listOf(21.5, 25.5, 28.0, 30.5, 34.0, 38.0)) {
             val g = GearTracker()
             g.drive(real, 6, 100.0, 113.0, 2000); g.drive(real, 5, 90.0, 100.0, 60)
             assertNull(g.scale)
@@ -101,5 +101,41 @@ class DashReadingsTest {
         val door = BodyRun(CarSetting.DOOR, "10:01", mapOf(1 to "01", 2 to "11", 3 to "AB"))
         assertEquals(listOf(Triple(1, "00", "01")), BodyTest.changes(first, door))
         assertTrue(BodyTest.report(BodyState(runs = listOf(first, door))).contains("220001  00 -> 01"))
+    }
+
+    @Test fun aLongMotorwayRunDoesNotDrownTheOtherGears() {
+        // Like the first real drive: over 2,000 steady readings, nearly all in sixth.
+        for (real in listOf(21.5, 25.5, 28.0, 30.5, 34.0, 38.0)) {
+            val g = GearTracker()
+            repeat(2) {
+                g.drive(real, 2, 20.0, 32.0, 20); g.clutch(32.0); g.drive(real, 3, 32.0, 50.0, 30); g.clutch(50.0)
+                g.drive(real, 4, 50.0, 70.0, 40); g.clutch(70.0); g.drive(real, 5, 70.0, 90.0, 40); g.clutch(90.0)
+                g.drive(real, 6, 100.0, 113.0, 1000)
+            }
+            assertEquals("scale $real", real, g.scale!!, real * 0.02)
+            // Readings saved by the last version, before it could work them out, are enough by themselves.
+            assertEquals(real, GearTracker("|" + g.save().substringAfter('|')).scale!!, real * 0.02)
+        }
+    }
+
+    @Test fun tyresFromTheRealCar() {
+        // 29 Dec 2026 car scan.
+        val t = listOf("6250051080", "62500610D8", "62500710D8", "62500810D8").mapIndexed { i, r -> BodyTest.tyreKpa(BodyTest.answer(BodyTest.TYRES[i], r + "\r\r")) }
+        assertEquals(listOf(264.0, 269.5, 269.5, 269.5), t)
+        assertEquals(emptyList<Int>(), Tyres.low(t, null))
+        val usual = Tyres.parse("264.0,269.5,269.5,269.5")
+        assertEquals(emptyList<Int>(), Tyres.low(listOf(240.0, 240.0, 240.0, 240.0), usual))   // a cold morning
+        assertEquals(listOf(2), Tyres.low(listOf(264.0, 269.5, 210.0, 269.5), usual))
+        assertEquals(listOf(2), Tyres.low(listOf(264.0, 269.5, 210.0, 269.5), null))
+        assertEquals(listOf(0, 1, 2, 3), Tyres.low(listOf(170.0, 170.0, 170.0, 170.0), null))
+        assertEquals(emptyList<Int>(), Tyres.low(listOf(null, null, null, null), usual))
+    }
+
+    @Test fun oneBadTyreReadingIsHeldBack() {
+        val s = TyreSteadier(); val ok = listOf<Double?>(264.0, 269.5, 269.5, 269.5); val bad = listOf<Double?>(264.0, 100.0, 269.5, 269.5)
+        s.take(ok); s.take(bad); assertEquals(ok, s.shown); assertTrue(s.unsure)
+        s.take(ok); assertFalse(s.unsure); assertEquals(ok, s.shown)
+        s.take(bad); s.take(bad); assertEquals(bad, s.shown)
+        s.take(listOf(null, null, null, null)); assertEquals(bad, s.shown)
     }
 }

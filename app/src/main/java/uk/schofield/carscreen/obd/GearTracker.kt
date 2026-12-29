@@ -30,7 +30,7 @@ class GearTracker(saved: String? = null) {
         saved?.split('|')?.takeIf { it.size == 2 }?.let { (s, h) ->
             val v = h.split(',').mapNotNull { it.toIntOrNull() }
             if (v.size == BINS) v.forEachIndexed { i, n -> heaps[i] = n }
-            scale = s.toDoubleOrNull()?.takeIf { it in MIN_SCALE..MAX_SCALE }
+            scale = s.toDoubleOrNull()?.takeIf { it in MIN_SCALE..MAX_SCALE } ?: fit()
         }
     }
 
@@ -79,17 +79,17 @@ class GearTracker(saved: String? = null) {
 
     /** The scale that best lines the six gears up with the heaps, or null while it's still a guess. */
     private fun fit(): Double? {
-        val total = heaps.sum()
-        if (total < 200) return null
+        if (heaps.sum() < 200) return null
+        val total = heaps.sumOf { minOf(it, ENOUGH) }
         val tries = generateSequence(MIN_SCALE) { it * 1.003 }.takeWhile { it <= MAX_SCALE }.map { it to closeness(it) }.toList()
         val best = tries.maxBy { it.second }
         val rival = tries.filter { abs(ln(it.first / best.first)) > 0.06 }.maxOfOrNull { it.second } ?: 0.0
-        if (inGears(best.first).count { it >= 40 } < 3 || best.second < total * 0.4 || best.second < rival * 1.25) return null
+        if (inGears(best.first).count { it >= 40 } < 3 || best.second < total * 0.4 || best.second < rival * 1.2) return null
         // Settle on the middle of the heaps rather than the first scale that touches them all.
         var sum = 0.0; var n = 0
         for (i in heaps.indices) for (r in RATIOS) {
             val off = ln(centre(i) / (r * best.first))
-            if (abs(off) < 0.035) { sum += off * heaps[i]; n += heaps[i] }
+            if (abs(off) < 0.035) { sum += off * minOf(heaps[i], ENOUGH); n += minOf(heaps[i], ENOUGH) }
         }
         return best.first * exp(sum / n)
     }
@@ -99,7 +99,7 @@ class GearTracker(saved: String? = null) {
         var sum = 0.0
         for (i in heaps.indices) if (heaps[i] > 0) {
             val off = RATIOS.minOf { abs(ln(centre(i) / (it * s))) } / 0.015
-            sum += heaps[i] * exp(-off * off / 2)
+            sum += minOf(heaps[i], ENOUGH) * exp(-off * off / 2)
         }
         return sum
     }
@@ -114,16 +114,20 @@ class GearTracker(saved: String? = null) {
     /** A line for the car scan report. */
     fun report(): String {
         val s = scale
-        return if (s == null) "Gears: still learning (${heaps.sum()} steady readings so far)"
-        else "Gears: learned, scale %.2f; steady readings in gears 1-6: %s of %d".format(java.util.Locale.UK, s, inGears(s).joinToString(" "), heaps.sum())
+        val piles = "\nRevs per km/h: " + heaps.indices.filter { heaps[it] >= 5 }.joinToString(" ") { "%.1f:%d".format(java.util.Locale.UK, centre(it), heaps[it]) }
+        return (if (s == null) "Gears: still learning (${heaps.sum()} steady readings so far)"
+        else "Gears: learned, scale %.2f; steady readings in gears 1-6: %s of %d".format(java.util.Locale.UK, s, inGears(s).joinToString(" "), heaps.sum())) + piles
     }
 
     companion object {
         /** Astra J six-speed manual behind the 1.6 diesel. */
         val RATIOS = doubleArrayOf(3.82, 2.05, 1.30, 0.96, 0.74, 0.61)
-        // Revs per km/h in a 1:1 gear: final drives from about 2.9 to 4.3 on the Astra's tyres.
-        const val MIN_SCALE = 24.0
-        const val MAX_SCALE = 36.0
+        // Revs per km/h in a 1:1 gear: final drives from about 2.4 to 4.7 on the Astra's tyres.
+        const val MIN_SCALE = 20.0
+        const val MAX_SCALE = 40.0
+        // A long motorway run piles thousands of readings on one gear. Past this many they add nothing,
+        // so the other gears still get their say.
+        private const val ENOUGH = 40
         const val HOLD_MS = 1200L
         private const val BINS = 260
         private const val LOW = 12.0

@@ -28,12 +28,22 @@ data class Station(
     val label: String,
     val searchName: String,
     val exclude: List<String> = emptyList(),
-)
+    /** A word the listing's name must have, for stations with sister versions elsewhere. */
+    val mustHave: String? = null,
+) {
+    /** Whether a listing in the directory is this station rather than a sister one. */
+    fun matches(listing: String): Boolean {
+        val n = listing.lowercase()
+        return exclude.none { it in n } && (mustHave == null || mustHave in n)
+    }
+}
 
 val Favourites = listOf(
     Station("jackie", "Radio Jackie", "Radio Jackie"),
     Station("dragon", "Dragon Radio", "Dragon Radio", exclude = listOf("north")),
     Station("abs90s", "Absolute 90s", "Absolute Radio 90s"),
+    // Listed as both "Nation Radio Wales" and "nation radio - Wales".
+    Station("nation", "Nation Radio", "Nation Radio", exclude = listOf("north", "west", "international"), mustHave = "wales"),
 )
 
 enum class RadioStatus { OFF, FINDING, BUFFERING, PLAYING, RECONNECTING, NOT_FOUND }
@@ -160,7 +170,7 @@ object Radio {
         val name = URLEncoder.encode(station.searchName, "UTF-8")
         for (host in hosts) {
             try {
-                val conn = URL("https://$host/json/stations/search?name=$name&countrycode=GB&hidebroken=true&order=votes&reverse=true&limit=20")
+                val conn = URL("https://$host/json/stations/search?name=$name&countrycode=GB&hidebroken=true&order=votes&reverse=true&limit=100")
                     .openConnection() as HttpURLConnection
                 conn.connectTimeout = 8_000
                 conn.readTimeout = 10_000
@@ -170,8 +180,7 @@ object Radio {
                 val found = ArrayList<Pair<Int, String>>()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val n = o.optString("name").lowercase()
-                    if (station.exclude.any { n.contains(it) }) continue
+                    if (!station.matches(o.optString("name"))) continue
                     if (o.optInt("lastcheckok", 1) != 1) continue
                     val url = o.optString("url_resolved").ifEmpty { o.optString("url") }
                     if (url.isEmpty()) continue

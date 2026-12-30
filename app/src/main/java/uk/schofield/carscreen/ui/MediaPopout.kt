@@ -189,18 +189,21 @@ private fun RadioControls(small: Boolean) {
             if (on) drawRect(it, Offset(size.width * .15f, size.height * .15f), Size(size.width * .7f, size.height * .7f)) else triangle(it)
         }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (small) 6.dp else 12.dp)) {
-        Favourites.forEach { f ->
-            val on = radio.station?.id == f.id
-            Box(
-                Modifier.weight(1f).heightIn(min = if (small) 52.dp else 68.dp)
-                    .background(if (on) Glow else Key, RoundedCornerShape(14.dp))
-                    // Tapping the station that's already on leaves it playing; the round button stops it.
-                    .clickable { if (!on) Radio.toggle(context, f) }
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(f.label, color = if (on) OnGlow else Color.White, fontSize = if (small) 13.sp else 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    // Side by side, or two by two where it's narrow, so the names fit.
+    Favourites.chunked(if (small) 2 else 4).forEach { line ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (small) 6.dp else 12.dp)) {
+            line.forEach { f ->
+                val on = radio.station?.id == f.id
+                Box(
+                    Modifier.weight(1f).heightIn(min = if (small) 52.dp else 68.dp)
+                        .background(if (on) Glow else Key, RoundedCornerShape(14.dp))
+                        // Tapping the station that's already on leaves it playing; the round button stops it.
+                        .clickable { if (!on) Radio.toggle(context, f) }
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(f.label, color = if (on) OnGlow else Color.White, fontSize = if (small) 13.sp else 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             }
         }
     }
